@@ -490,3 +490,27 @@ aparte), con dos atajos para que no duela:
 5. `idempotency_key` en recepciones (reusar `RID-…`).
 6. (Opcional) `received_by` / `discrepancy_reason` en cabecera.
 7. (Futuro) `product_formats` + publicación en catálogo.
+
+## 10.8 Respuestas (ronda 2, 2026-11-17)
+
+| # | Pregunta | Respuesta | Consecuencia |
+|---|---|---|---|
+| 4.1 | ¿Quién crea / quién toma la recepción? | **Una PDA abre un documento; otra PDA no puede tomarlo.** | Requisito nuevo: **bloqueo exclusivo por documento**, con el mismo patrón que `audit_sessions` (`hooks/useInventoryCountClaim.ts`): claim → heartbeat → release. Tiene que imponerlo el **servidor**, no el POS. |
+| 4.2 | ¿Quién crea la recepción? | **Debe existir, debe llegar del ERP.** | La PDA **no crea** recepciones. Si no hay documento, la PDA avisa y el operario no puede recibir. |
+| 4.3 | ¿Se puede confirmar sin ubicación? | *Pendiente de explicar* | — |
+| 4.4 | ¿Cuarentena obligatoria? | *Pendiente de explicar* | — |
+
+### 10.8.1 Lo que 4.1 obliga a definir (para el ERP)
+
+- ¿El lock vive en el ERP (recomendado) o en el Master local?
+- TTL y renovación: propuesta **15 min + heartbeat 60 s** (igual que conteo).
+- ¿Se libera al confirmar/cancelar? ¿Y si la PDA muere o se queda sin batería?
+- ¿Se permite **tomar el control** con motivo (como el conteo) o queda bloqueado
+  hasta que expire?
+- Código de error propuesto: `409 WMS_RECEIPT_LOCKED` con `{ holder: { deviceId, userName, since } }`.
+
+### 10.8.2 Efecto colateral bueno
+
+Con exclusividad por documento, la pregunta de `received_qty` **absoluto vs
+incremental** pierde riesgo: solo una PDA escribe. Aun así se mantiene la
+recomendación de `idempotency_key` para reintentos offline.
