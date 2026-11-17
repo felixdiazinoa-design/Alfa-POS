@@ -7287,6 +7287,27 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
 
    const renderQuickActionsPanel = () => (
       <div className="animate-in fade-in zoom-in-95 duration-200 mt-2">
+         {/* Vendedor del ticket: en la PDA este panel es la entrada principal. */}
+         <button
+            type="button"
+            data-testid="quick-actions-open-seller"
+            onClick={() => openSellerPicker({ mode: 'TICKET' })}
+            className="mb-3 flex w-full items-center justify-between rounded-2xl border border-teal-100 bg-teal-50 px-4 py-3 text-left text-sm font-black text-teal-800 shadow-sm transition-all hover:bg-teal-100"
+         >
+            <div className="flex items-center gap-3">
+               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/90 text-teal-600 shadow-sm">
+                  {ticketSellerId ? <UserCheck size={18} /> : <Users size={18} />}
+               </div>
+               <div className="flex min-w-0 flex-col">
+                  <span className="text-[10px] uppercase tracking-[0.22em] text-teal-500">Vendedor</span>
+                  <span className="truncate">{ticketSellerId ? ticketSellerLabel : 'Sin asignar · toca para elegir'}</span>
+                  <span className="mt-0.5 text-[10px] font-bold uppercase tracking-wide text-teal-600/80">
+                     {sellersOnLines > 0 ? `${sellersOnLines} línea${sellersOnLines === 1 ? '' : 's'} con vendedor` : 'Se aplica a todas las líneas'}
+                  </span>
+               </div>
+            </div>
+            <ChevronRight size={18} />
+         </button>
          <button
             onClick={onOpenHistory}
             className="mb-3 flex w-full items-center justify-between rounded-2xl border border-blue-100 bg-blue-50 px-4 py-3 text-left text-sm font-black text-blue-700 shadow-sm transition-all hover:bg-blue-100"
@@ -9214,6 +9235,22 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                         }} className="flex h-12 min-w-[58px] flex-col items-center justify-center gap-0.5 rounded-xl bg-blue-600 px-2 text-white shadow-sm shadow-blue-600/25 active:scale-95">
                            <QrCode size={18} />
                            <span className="text-[9px] font-bold uppercase">Cupón</span>
+                        </button>
+                        {/* Vendedor del ticket: en la PDA es la vía para asignarlo a todas las líneas. */}
+                        <button
+                           type="button"
+                           data-testid="mobile-open-seller"
+                           onClick={() => openSellerPicker({ mode: 'TICKET' })}
+                           title={ticketSellerId ? `Vendedor del ticket: ${ticketSellerLabel}` : 'Asignar vendedor a todas las líneas'}
+                           className={`relative flex h-12 min-w-[58px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 shadow-sm active:scale-95 ${ticketSellerId ? 'bg-white text-teal-700 ring-2 ring-teal-600' : 'bg-teal-600 text-white shadow-teal-600/25'}`}
+                        >
+                           {ticketSellerId ? <UserCheck size={18} /> : <Users size={18} />}
+                           <span className="text-[9px] font-bold uppercase">Vend.</span>
+                           {sellersOnLines > 0 && (
+                              <span className={`absolute -right-1 -top-1 inline-flex min-w-[16px] items-center justify-center rounded-full px-1 py-0.5 text-[8px] font-black leading-none ${ticketSellerId ? 'bg-teal-600 text-white' : 'bg-white text-teal-700'}`}>
+                                 {sellersOnLines}
+                              </span>
+                           )}
                         </button>
                         {canReceiveConsignments && (
                            <button onClick={() => {
