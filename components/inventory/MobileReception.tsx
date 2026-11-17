@@ -30,6 +30,8 @@ import { db } from '../../utils/db';
 import BarcodeScannerModal from '../BarcodeScannerModal';
 import { OfflineReceiptPayload, useOfflineSync } from '../../hooks/useOfflineSync';
 import { buildReceptionIdempotencyKey, receptionDocumentKey } from '../../utils/receptionIdempotency';
+import { resolveWmsReceptionConfig } from '../../services/wms/wmsContract';
+import { isWmsBridgeEnabled } from '../../services/wms/wmsClient';
 
 type DocumentFilter = 'PURCHASE_ORDER' | 'TRANSFER_IN';
 
@@ -152,6 +154,14 @@ const MobileReception: React.FC<MobileReceptionProps> = ({
     if (!myWarehouseId) return null;
     return (warehouses || []).find((warehouse) => warehouse.id === myWarehouseId)?.name || myWarehouseId;
   }, [myWarehouseId, warehouses]);
+
+  // Puente WMS y configuración de recepción de esta terminal (por ahora, solo
+  // informativo: los endpoints del ERP todavía no existen).
+  const wmsBridgeEnabled = useMemo(() => isWmsBridgeEnabled(), []);
+  const wmsReceptionConfig = useMemo(() => {
+    const terminal = (config?.terminals || []).find((entry) => entry.id === terminalId);
+    return resolveWmsReceptionConfig(terminal?.config || config);
+  }, [config, terminalId]);
 
   const refreshFromErp = useCallback(async (options: { silent?: boolean } = {}) => {
     if (!onSyncNow || isRefreshing) return;
@@ -686,6 +696,9 @@ const MobileReception: React.FC<MobileReceptionProps> = ({
               <div className="flex justify-between gap-3"><span>Última sincronización</span><span className="text-gray-900">{lastSyncedAt ? lastSyncedAt.toLocaleString('es-DO') : 'nunca'}</span></div>
               <div className="flex justify-between gap-3"><span>OC / traspasos del ERP</span><span className="text-gray-900">{syncSummary ? `${syncSummary.purchaseOrders} / ${syncSummary.transfers}` : '—'}</span></div>
               <div className="flex justify-between gap-3"><span>Ocultos por almacén</span><span className="text-gray-900">{scopedDocuments.hidden}</span></div>
+              <div className="flex justify-between gap-3"><span>Puente WMS (ERP)</span><span className={wmsBridgeEnabled ? 'text-emerald-700' : 'text-amber-700'}>{wmsBridgeEnabled ? 'activo' : 'apagado · el ERP aún no publica'}</span></div>
+              <div className="flex justify-between gap-3"><span>Exigir ubicación</span><span className="text-gray-900">{wmsReceptionConfig.requireLocation ? 'sí' : 'no'}</span></div>
+              <div className="flex justify-between gap-3"><span>Mermas</span><span className="text-gray-900">{wmsReceptionConfig.mermasLocationId ? 'configurado' : 'sin configurar'}</span></div>
               <p className="mt-2 border-t border-gray-200 pt-2 text-[10.5px] font-semibold leading-snug text-gray-500">
                 Las recepciones WMS del ERP todavía no viajan a la PDA: hoy esta lista solo puede traer
                 órdenes de compra y traspasos. Si está vacía con «0 / 0», el ERP no está publicando
