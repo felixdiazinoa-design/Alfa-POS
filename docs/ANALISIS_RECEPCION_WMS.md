@@ -367,3 +367,126 @@ interface ProductFormat {
 
 Con esos 5 puntos cierro el contrato y arranco por la **Fase 0** (no rompe nada y
 ya deja de “no llamar al ERP”).
+
+---
+
+# 10. Contrato del ERP recibido (2026-11-17)
+
+El ERP confirmó el modelo WMS en base y aclaró qué expone hoy y qué falta. Esto
+**cambia tres decisiones** del plan anterior.
+
+## 10.1 Lo que queda claro
+
+| Tema | Realidad del ERP |
+|---|---|
+| Recepciones | `erp_wms_receipts` + `erp_wms_receipt_items`. Estados: `DRAFT → ARRIVED → RECEIVING → COMPLETED` (+ `CANCELLED`). |
+| Identidad | `id` uuid + `code` único (`REC-YYYYMMDD-HHMMSS`) **generado por el web**. |
+| Put-away | **Embebido en la recepción**: cada línea lleva `location_id` y una RPC atómica genera movimientos con capacidad y cuarentena. **No existe `putaway_task`.** |
+| Tramos | No son entidad: **“tramo” = la ubicación física** (`erp_warehouse_locations`). |
+| Ubicaciones | `code`, `zone/aisle/module/level/position`, `location_type` (`STORAGE|PICKING|QUARANTINE|STAGING|DOCK`), `capacity_units` (base), `is_active`. Sin `deleted_at`. |
+| Stock | Dos niveles: `erp_stock_balance` (item×almacén) y `erp_stock_by_location`. |
+| Formatos | **No existen** presentaciones con factor+barcode. Solo `conversionFactor` por artículo y `erp_item_barcodes` (EAN-13). |
+| Sync | **No hay puente POS↔WMS**. Ni dominios `locations`/`receptions`, ni endpoints. Hay que crearlos. |
+| Scope | `local_id` (= el id que el POS ya recibe en `warehouses`) es la clave de inventario. `warehouse_id` es solo trazabilidad. |
+
+## 10.2 Recomendación revisada sobre “módulo aparte para ubicar”
+
+**Cambio mi recomendación anterior.** Con el contrato en mano:
+
+- El ERP **no tiene tarea de ubicación**: el put-away **solo existe dentro de la
+  recepción** (`location_id` por línea + RPC de confirmación). Si el POS difiere el
+  ubicado, el stock queda “recibido” sin ubicación y **el ERP no tiene dónde
+  guardar esa deuda** (no hay `putaway_task` ni estado `PENDING_LOCATION`).
+- Un módulo separado obligaría a inventar en el POS un modelo de tareas que el ERP
+  no conoce → riesgo de stock fantasma y conciliación manual.
+
+**Recomendación nueva:** **put-away como PASO dentro de la recepción** (no módulo
+aparte), con dos atajos para que no duela:
+
+1. **“Ubicar todo en…”**: elige una ubicación y la aplica a todas las líneas.
+2. **Ubicación sugerida** replicando la heurística del web (`PICKING → STORAGE →
+   STAGING`), editable por línea.
+3. Si el ERP más adelante expone tareas de put-away, se promueve a módulo. Hasta
+   entonces, la recepción **no se puede confirmar sin ubicación** (o sin marcar
+   explícitamente una ubicación de `STAGING`/`DOCK` si el ERP lo permite).
+
+> Es más simple que lo que propuse y encaja con el ERP. Lo que **sí** mantengo es
+> la necesidad de un flujo por pasos (llegada → conteo → verificación → ubicación
+> → confirmar) y de un **semáforo** de recepciones abiertas.
+
+## 10.3 Mapa POS ↔ WMS y huecos del contrato
+
+| POS hoy (`Reception`) | WMS (`erp_wms_receipt_items` / cabecera) | Estado |
+|---|---|---|
+| `id` (generado por el POS) | `id` uuid + `code` (web) | ⚠️ **invertido**: la recepción nace en el ERP, la PDA solo la trabaja y confirma |
+| `purchaseOrderId` | `purchase_order_id` / `_code` / `_ref` | ✅ |
+| `date` | `received_at` | ✅ |
+| `receivedBy` / `receivedByUserName` | **no existe** | ❌ falta: quién recibió (auditoría) |
+| `terminalId` | no existe (scope por `local_id`) | ⚠️ usar `local_id` |
+| `items[].productId` | `item_id` | ⚠️ mapear con `Product.external_code` |
+| `items[].variantSku` | `variant_sku` | ✅ |
+| `items[].expectedQty` | `expected_qty` | ✅ |
+| `items[].receivedQty` | `received_qty` | ⚠️ definir **absoluto vs incremental** (§10.6) |
+| — | `damaged_qty` | 🆕 dañados → cuarentena |
+| — | `location_id` | 🆕 put-away en la línea |
+| — | `lot_code`, `serial_code`, `expires_at` | 🆕 |
+| `items[].cost` | **no existe** en la línea | ❌ el ERP lo resuelve del artículo; si el costo real de compra difiere, se pierde |
+| `discrepancyReason` | **no existe** (iría a `notes`/`metadata`) | ❌ |
+| `idempotencyKey` (`RID-…`) | **no existe** (el ERP lo propone como migración) | ❌ crítico para reintentos offline |
+
+## 10.4 Qué se cae del plan anterior
+
+- ❌ **Stock por ubicación en el POS**: el ERP ya lo lleva (`erp_stock_by_location`).
+  La PDA solo **lee** ocupación. Se elimina la Fase 4 anterior.
+- ❌ **Módulo “Ubicar” separado** (pasa a paso de la recepción, §10.2).
+- ❌ **Formatos/presentaciones**: el ERP no los tiene. No se inventan en el POS: se
+  recibe en **unidad base** y se usa el `conversionFactor` existente como “unidad
+  de compra”. Queda como pendiente del ERP (`product_formats`).
+- ✅ Se mantiene: sync al abrir + diagnóstico, filtro por almacén (`local_id`),
+  estados reales, recepción por pasos, `location_id` por línea, dañados,
+  lote/vencimiento, escaneo de ubicación.
+
+## 10.5 Fases revisadas
+
+| Fase | Alcance POS | Bloqueo |
+|---|---|---|
+| **0** | Sync al abrir Recepción + última sincronización + filtro por `local_id` + estados reales + panel de diagnóstico | — |
+| **1** | Capa de contrato WMS (`services/wms/*`): tipos, cliente HTTP, mapeos POS↔WMS, `payload builder` de confirmación y **mocks** con los JSON del ERP | — (se construye ya, se prueba con mock) |
+| **2** | Recepción por pasos con ubicación (picker + escaneo de `code`), dañados, lote/vencimiento | que el ERP publique `locations` |
+| **3** | Confirmación real (`POST …/receipts/:id/confirm`) + manejo de errores `WMS_*` | que el ERP exponga el endpoint |
+| **4** | Cola offline de confirmaciones con idempotencia | `idempotency_key` en el ERP |
+
+## 10.6 Riesgos y preguntas bloqueantes
+
+1. **`received_qty`: ¿absoluto o incremental?** El ERP dice “líneas acumuladas” y
+   valida contra la OC sumando recepciones anteriores. Si la PDA manda absoluto,
+   dos sesiones se pisan; si manda incremental, un reintento duplica. Definir:
+   *“el confirm envía la cantidad de ESTA sesión y la RPC suma”* o *“envía el
+   acumulado final”*.
+2. **¿Quién crea la recepción?** El `code` lo genera el web. Si el operario llega
+   con el camión y **no hay recepción creada**, ¿la PDA puede crearla desde la OC
+   (`POST /receipts` con `purchase_order_id`) o queda bloqueado hasta que alguien
+   en oficina la cree?
+3. **`location_id` nullable:** ¿se puede confirmar sin ubicación (stock en
+   `STAGING`)? Si sí, ¿cómo se ve la deuda de ubicación? Si no, el paso de
+   ubicación es obligatorio.
+4. **Cuarentena:** ¿`damaged_qty > 0` exige `quarantine_location_id` en la
+   cabecera? ¿Qué pasa si el almacén no tiene ubicación `QUARANTINE`?
+5. **Campos que el POS necesita y el WMS no tiene:** `received_by`,
+   `cost` por línea, `discrepancy_reason`, `idempotency_key`. ¿Se agregan o se
+   guardan en `metadata`?
+6. **Permisos:** el ERP dice que los roles POS no incluyen recibir/ubicar
+   (RBAC `LOGISTICS_WMS`). ¿Qué permiso debe tener el cajero/almacenista en la PDA?
+7. **Borrados de ubicaciones:** sin `deleted_at` no podemos reconciliar; ¿publican
+   `include_inactive` + tombstones?
+
+## 10.7 Lo que necesito que el ERP construya (orden propuesto)
+
+1. Dominios sync `locations` y `receptions` (como `purchase_orders`) + loaders.
+2. `GET /api/sync/terminals/:terminalId/locations?include_inactive=`
+3. `GET /api/sync/terminals/:terminalId/receipts?status=&cursor=&limit=`
+4. `POST /api/sync/terminals/:terminalId/receipts/:id/confirm` (RPC + mapeo de
+   `WMS_*` a HTTP 409/422/423).
+5. `idempotency_key` en recepciones (reusar `RID-…`).
+6. (Opcional) `received_by` / `discrepancy_reason` en cabecera.
+7. (Futuro) `product_formats` + publicación en catálogo.
