@@ -229,3 +229,141 @@ Sincronización completa: <N> OC y <M> traspasos disponibles.
 
 Con ese dato y las respuestas a las 5 preguntas armo el plan técnico definitivo
 (modelo de datos + endpoints + pantallas) antes de tocar nada.
+
+---
+
+# 9. Decisiones (2026-11-17)
+
+Respuestas del cliente y plan actualizado.
+
+## 9.1 Lo que quedó definido
+
+| # | Pregunta | Respuesta |
+|---|---|---|
+| 1 | ¿La recepción del ERP es un documento propio? | **Sí.** Existe como documento con su identidad y estado; el POS hoy no lo lee. |
+| 2 | ¿Qué es un “tramo”? | Está definido en el ERP, pestaña **Ubicaciones de almacén**. |
+| 3 | ¿Quién administra ubicaciones/tramos? | **El ERP.** El POS consume (no crea ni edita). |
+| 4 | ¿Módulo aparte para ubicar? | Pide recomendación → ver §9.2. |
+| 5 | ¿SKU o formato? | Depende de **los formatos (presentaciones) de cada producto**. |
+
+## 9.2 Recomendación: **sí, módulo aparte de “Ubicar”**, alimentado por la recepción
+
+**Recomiendo separar la ubicación (put-away) de la recepción**, con tres reglas
+que evitan los dos extremos (recepción eterna / stock flotante):
+
+1. **La recepción no obliga a ubicar.** Al cerrar, la mercancía queda asignada a
+   una ubicación de tránsito del almacén (tipo `RECEPCION` / `MUELLE`) y se
+   generan **tareas de ubicación** (una por línea o agrupadas por formato).
+2. **El módulo “Ubicar”** resuelve esas tareas: escanear la etiqueta de la
+   ubicación (el ERP ya genera el código `A-01-01-02-B` escaneable), escanear el
+   producto, poner cantidad y confirmar. Con validaciones de **tipo** y
+   **capacidad** de la ubicación.
+3. **Nada queda sin ubicar para siempre:** el stock pendiente de ubicar se ve en
+   un semáforo (badge por almacén) y **bloquea el cierre de inventario** del
+   almacén mientras haya tareas abiertas.
+
+**Por qué separado y no dentro de la recepción:**
+
+- Son dos momentos y dos personas: descargar/contar en el muelle vs acomodar.
+  Obligar a ubicar dentro del wizard convierte una recepción de 40 líneas en una
+  hora con el proveedor esperando, y en la práctica se termina “poniendo
+  cualquier ubicación” para salir — datos peores que no tenerlos.
+- La ubicación tiene reglas propias (capacidad, tipo, activa para recepción) que
+  no deben mezclarse con el conteo de la descarga.
+- Se puede **interrumpir y retomar**; la recepción se cierra igual y el ERP
+  recibe el documento.
+- Permite el flujo real de WMS: muelle → tarea → ubicación, con trazabilidad de
+  quién ubicó y cuándo.
+
+**Atajo para que no moleste:** “auto-ubicación” opcional:
+- Si el producto tiene **ubicación por defecto** en el ERP → se propone y se
+  confirma en 1 toque.
+- Si el almacén tiene **una sola zona activa** → “Ubicar todo en A-01-01-01-A”.
+- El módulo Ubicar nunca es obligatorio para cobrar/vender: solo bloquea el
+  **cierre de inventario** y se refleja en el semáforo.
+
+## 9.3 Modelo de ubicaciones del ERP (según la pantalla)
+
+```
+ZONA (A) → PASILLO (01) → MÓDULO (01) → NIVEL (02) → POSICIÓN (B)
+código escaneable = A-01-01-02-B        (el ERP lo genera; también admite uno propio)
+
+tipo        = Almacenamiento | Recepción/Muelle | Picking | Devolución
+capacidad   = unidades (opcional)
+flags       = activa para recepción ✔ / activa para picking
+```
+
+En el código del POS, `InventoryLocation` (`types.ts:324`) se queda corto: hoy
+solo tiene `name/code/type` y su `type` es `ZONA|PASILLO|ESTANTE|BIN|PISO`
+(¡al revés de la jerarquía real!). Propuesta de reemplazo:
+
+```ts
+interface WmsLocation {
+  id: string;                 // id del ERP
+  warehouseId: string;
+  zone: string; aisle: string; module: string; level: string; position: string;
+  code: string;               // A-01-01-02-B (escaneable, único)
+  customCode?: string;
+  type: 'STORAGE' | 'RECEIVING' | 'PICKING' | 'RETURNS';
+  capacity?: number;
+  acceptsReception: boolean;
+  acceptsPicking: boolean;
+  active: boolean;
+}
+```
+
+**Nota sobre “tramo”:** en la pantalla del ERP no aparece el campo “tramo”; la
+jerarquía es Zona/Pasillo/Módulo/Nivel/Posición. Interpretación por defecto:
+**“tramo” ≡ Zona + Pasillo** (lo que agrupa una fila de estanterías). Confirmar
+antes de modelar; si “tramo” es el _Módulo_, cambia solo el nombre del campo.
+
+## 9.4 Formatos del producto (punto 5)
+
+Hoy el POS tiene **un solo** empaque por producto (`purchaseUnit` +
+`conversionFactor`, `types.ts:1629-1631`) y conversión de unidades
+(`utils/unitConversions.ts`). Eso no alcanza para “según el formato del
+producto”. Propuesta:
+
+```ts
+interface ProductFormat {
+  id: string;
+  productId: string;
+  name: string;        // Unidad | Caja | Bulto | Pallet
+  factor: number;      // unidades base que contiene (1, 12, 120…)
+  barcode?: string;    // código propio del formato (escaneable)
+  isDefaultPurchase?: boolean;
+  isDefaultReception?: boolean;
+}
+```
+
+- La recepción **elige formato por línea** y convierte a unidades base para el
+  stock (`qty × factor`).
+- El escaneo resuelve formato por código de barras (hoy ya resuelve variantes).
+- Si el ERP publica las presentaciones, se consumen (read-only, igual que
+  ubicaciones); si no, se permite definirlas localmente como respaldo.
+
+## 9.5 Plan por fases (actualizado)
+
+| Fase | Alcance | Depende de |
+|---|---|---|
+| **0** | Sync al abrir Recepción + última sincronización + filtro por almacén + estados reales del ERP + diagnóstico de pull | — (código POS) |
+| **1** | Catálogo **read-only** de ubicaciones y formatos desde el ERP (sync + picker + escaneo de código) | Contrato ERP de ubicaciones/formatos |
+| **2** | Recepción por **pasos** (check-in → descarga por formato → verificación → cierre) + ubicación de tránsito + tareas | Contrato ERP de recepciones |
+| **3** | Módulo **Ubicar** (put-away) con capacidad/tipo, auto-ubicación y semáforo | Fase 1 + 2 |
+| **4** | **Stock por ubicación** + kardex con `locationId` + conteo por ubicación real + cierre bloqueado por tareas | Fase 3 |
+| **5** | Picking / surtido por ubicación | Futuro |
+
+## 9.6 Lo que necesito del ERP para arrancar
+
+1. **Recepciones**: endpoint + un JSON de ejemplo (id, número, OC, proveedor,
+   fecha, estado, líneas con producto/formato/cantidad, transportista).
+2. **Ubicaciones**: endpoint/colección + JSON (zona, pasillo, módulo, nivel,
+   posición, tipo, capacidad, flags, activa).
+3. **Formatos**: ¿el ERP publica presentaciones con factor y código de barras?
+   ¿Cómo se llaman las propiedades?
+4. **Put-away**: ¿el POS debe **empujar** la ubicación por línea / confirmación
+   de tarea, o basta con leer ubicaciones y el ERP se entera por la recepción?
+5. **Tramo**: confirmar si es Zona+Pasillo o el Módulo.
+
+Con esos 5 puntos cierro el contrato y arranco por la **Fase 0** (no rompe nada y
+ya deja de “no llamar al ERP”).
