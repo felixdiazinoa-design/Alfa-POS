@@ -555,3 +555,28 @@ Estados de error que la PDA debe poder mostrar:
 | 1 | `received_qty` al confirmar: ¿incremental o absoluto? | **Incremental por sesión** + `idempotency_key` (el bloqueo por PDA ya evita escrituras concurrentes). |
 | 2 | Bloqueo del documento | En el **ERP**, con `claim → heartbeat → release`, TTL 15 min, takeover con motivo, `409 WMS_RECEIPT_LOCKED`. |
 | 3 | Campos que faltan en el WMS | `received_by`, `discrepancy_reason`, `idempotency_key`, `cost` por línea (o al menos los dos primeros en `metadata`). |
+
+## 10.11 Estado de implementación (2026-11-17)
+
+**Hecho (commit `7403298`, gate `prebuild` PASSED):**
+
+- **Fase 0** en `components/inventory/MobileReception.tsx`:
+  - sync al abrir + botón *Actualizar* + última sincronización visible;
+  - filtro por almacén de la caja (`local_id`) con contador y “Ver todos”;
+  - estado vacío que explica el motivo y permite reintentar;
+  - panel *Diagnóstico* (caja, almacén, última sync, OC/traspasos del ERP, ocultos).
+- **Capa de contrato WMS** en `services/wms/`:
+  - `wmsContract.ts`: tipos del ERP, estados, tipos de ubicación, códigos `WMS_*`,
+    mensajes de usuario y mapa a HTTP (409/422/503).
+  - `wmsMapping.ts`: `external_code → item_id`, documento POS, validaciones
+    (ubicación opcional, mermas obligatorias con dañados, catálogo faltante) y
+    payload de confirmación **incremental** + idempotencia `WMS-…`.
+  - `wmsClient.ts`: endpoints acordados, apagado por defecto
+    (`VITE_WMS_BRIDGE` / `ALFA_POS_WMS_BRIDGE`) y `WMS_UNAVAILABLE` mientras no existan.
+  - `wmsMock.ts`: los JSON reales del ERP para pruebas y demo (`?wms=mock`).
+- **12 pruebas** nuevas: `tests/wmsReceptionContract.test.ts`.
+
+**Pendiente de terceros (bloquea Fase 2–4):**
+los endpoints `locations` / `receipts` / `receipts/:id/confirm`, el bloqueo del
+documento en servidor, `idempotency_key` en recepciones y los campos
+`received_by` / `discrepancy_reason`.
