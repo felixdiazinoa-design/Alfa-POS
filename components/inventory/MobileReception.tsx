@@ -6,6 +6,7 @@ import {
   Camera,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   Cloud,
   ClipboardList,
   Package,
@@ -28,6 +29,7 @@ import {
 } from '../../types';
 import { db } from '../../utils/db';
 import BarcodeScannerModal from '../BarcodeScannerModal';
+import WmsReceptionPanel from './WmsReceptionPanel';
 import { OfflineReceiptPayload, useOfflineSync } from '../../hooks/useOfflineSync';
 import { buildReceptionIdempotencyKey, receptionDocumentKey } from '../../utils/receptionIdempotency';
 import { resolveWmsReceptionConfig } from '../../services/wms/wmsContract';
@@ -116,6 +118,7 @@ const MobileReception: React.FC<MobileReceptionProps> = ({
   const [syncError, setSyncError] = useState<string | null>(null);
   const [onlyMyWarehouse, setOnlyMyWarehouse] = useState(true);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [showWmsFlow, setShowWmsFlow] = useState(false);
   const autoSyncDoneRef = useRef(false);
   const [variantSheet, setVariantSheet] = useState<{
     code: string;
@@ -576,6 +579,23 @@ const MobileReception: React.FC<MobileReceptionProps> = ({
     return 'border-orange-300 bg-orange-50';
   };
 
+  // Flujo WMS (Fase 2): recepción del ERP por pasos.
+  if (showWmsFlow) {
+    return (
+      <div className="min-h-full space-y-4 px-3 py-3">
+        <WmsReceptionPanel
+          products={products}
+          warehouses={warehouses}
+          config={config}
+          currentUser={currentUser}
+          terminalId={terminalId}
+          onClose={() => setShowWmsFlow(false)}
+          onProcessed={onProcessed}
+        />
+      </div>
+    );
+  }
+
   if (!selectedDocument) {
     return (
       <div className="min-h-full space-y-4">
@@ -706,6 +726,24 @@ const MobileReception: React.FC<MobileReceptionProps> = ({
               </p>
             </div>
           )}
+
+          <button
+            type="button"
+            onClick={() => setShowWmsFlow(true)}
+            className="w-full rounded-2xl border border-teal-200 bg-teal-50 p-3.5 text-left transition-colors active:scale-[0.99]"
+          >
+            <div className="flex items-center gap-3">
+              <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white text-teal-600 shadow-sm">
+                <Package size={20} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[9.5px] font-black uppercase tracking-[0.2em] text-teal-500">WMS del ERP</p>
+                <p className="font-black leading-tight text-teal-900">Recepciones abiertas</p>
+                <p className="text-[10px] font-bold text-teal-700/80">Ubicación, dañados y confirmación por pasos</p>
+              </div>
+              <ChevronRight size={18} className="ml-auto shrink-0 text-teal-500" />
+            </div>
+          </button>
 
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />

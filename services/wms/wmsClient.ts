@@ -174,6 +174,29 @@ export const listWmsLocations = async (
   };
 };
 
+/**
+ * Contexto del cliente a partir de lo que el POS ya guarda para el sync.
+ * Devuelve `null` si no hay URL configurada (la PDA no está vinculada).
+ */
+export const resolveWmsClientContext = (terminalId: string): WmsClientContext | null => {
+  try {
+    const stripSync = (value: string | null): string =>
+      String(value || '').trim().replace(/\/api\/sync\/?$/i, '').replace(/\/+$/, '');
+
+    const baseUrl =
+      stripSync(localStorage.getItem('CLIC_ERP_BASE_URL')) ||
+      stripSync(localStorage.getItem('erp_base_url')) ||
+      stripSync(localStorage.getItem('CLIC_ERP_SYNC_URL')) ||
+      '';
+    if (!baseUrl) return null;
+
+    const token = localStorage.getItem('clic_erp_sync_token') || null;
+    return { baseUrl, terminalId, token };
+  } catch {
+    return null;
+  }
+};
+
 export interface WmsConfirmResponse {
   status: string;
   receipt_id: string;
