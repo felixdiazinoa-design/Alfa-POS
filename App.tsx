@@ -10719,6 +10719,47 @@ const AppContent: React.FC = () => {
     }
   };
 
+  /**
+   * Refresco común de la PDA de inventario: pide al ERP las OC, traspasos y los
+   * maestros mínimos, y deja las colecciones locales al día.
+   * Lo comparten el menú de inventario y la pantalla de recepción (Fase 0).
+   */
+  const syncHandheldDocuments = useCallback(async () => {
+    await syncTriggerCoordinator.request({ reason: 'MANUAL' });
+    await syncManager.syncTerminalManifestInBackground(undefined, { reason: 'manual_sync' });
+    await syncManager.refreshTerminalResolvedConfig(undefined, {
+      forceRemoteFetch: true,
+      forceFullCatalog: false,
+      masterScopes: ['suppliers', 'purchase_orders', 'transfers'],
+      resolvedScopes: ['identity', 'terminal', 'device_role', 'role', 'inventory', 'documents'],
+      supplementalMode: 'skip',
+      dispatchEvent: true,
+    });
+
+    const [freshProducts, freshSuppliers, freshOrders, freshTransfers, freshWarehouses] = await Promise.all([
+      db.get('products') as Promise<Product[]>,
+      db.get('suppliers') as Promise<Supplier[]>,
+      db.get('purchaseOrders') as Promise<PurchaseOrder[]>,
+      db.get('transfers') as Promise<StockTransfer[]>,
+      db.get('warehouses') as Promise<Warehouse[]>,
+    ]);
+
+    if (Array.isArray(freshProducts) && freshProducts.length > 0) setProducts(freshProducts);
+    if (Array.isArray(freshSuppliers) && freshSuppliers.length > 0) setSuppliers(freshSuppliers);
+    setPurchaseOrders(Array.isArray(freshOrders) ? freshOrders : []);
+    setTransfers(Array.isArray(freshTransfers) ? freshTransfers : []);
+    if (Array.isArray(freshWarehouses) && freshWarehouses.length > 0) setWarehouses(freshWarehouses);
+
+    return {
+      purchaseOrders: Array.isArray(freshOrders)
+        ? freshOrders.filter(order => order.status === 'ORDERED' || order.status === 'PARTIAL').length
+        : 0,
+      transfers: Array.isArray(freshTransfers)
+        ? freshTransfers.filter(transfer => transfer.status === 'IN_TRANSIT' || transfer.status === 'PARTIALLY_RECEIVED').length
+        : 0,
+    };
+  }, []);
+
   // --- VIEW RENDERING LOGIC ---
   // The dedicated Presentation surface must render before every main-POS
   // blocker. Its only input is the shared visor state, so terminal licensing,
@@ -11134,47 +11175,6 @@ const AppContent: React.FC = () => {
     alert(`Devolución procesada correctamente.\nDocumento: ${displayId}\n${creditNoteNcf ? 'NCF: ' + creditNoteNcf : ''}${autoPrintNotice}`);
     return finalizedCreditNote;
   };
-
-  /**
-   * Refresco común de la PDA de inventario: pide al ERP las OC, traspasos y los
-   * maestros mínimos, y deja las colecciones locales al día.
-   * Lo comparten el menú de inventario y la pantalla de recepción (Fase 0).
-   */
-  const syncHandheldDocuments = useCallback(async () => {
-    await syncTriggerCoordinator.request({ reason: 'MANUAL' });
-    await syncManager.syncTerminalManifestInBackground(undefined, { reason: 'manual_sync' });
-    await syncManager.refreshTerminalResolvedConfig(undefined, {
-      forceRemoteFetch: true,
-      forceFullCatalog: false,
-      masterScopes: ['suppliers', 'purchase_orders', 'transfers'],
-      resolvedScopes: ['identity', 'terminal', 'device_role', 'role', 'inventory', 'documents'],
-      supplementalMode: 'skip',
-      dispatchEvent: true,
-    });
-
-    const [freshProducts, freshSuppliers, freshOrders, freshTransfers, freshWarehouses] = await Promise.all([
-      db.get('products') as Promise<Product[]>,
-      db.get('suppliers') as Promise<Supplier[]>,
-      db.get('purchaseOrders') as Promise<PurchaseOrder[]>,
-      db.get('transfers') as Promise<StockTransfer[]>,
-      db.get('warehouses') as Promise<Warehouse[]>,
-    ]);
-
-    if (Array.isArray(freshProducts) && freshProducts.length > 0) setProducts(freshProducts);
-    if (Array.isArray(freshSuppliers) && freshSuppliers.length > 0) setSuppliers(freshSuppliers);
-    setPurchaseOrders(Array.isArray(freshOrders) ? freshOrders : []);
-    setTransfers(Array.isArray(freshTransfers) ? freshTransfers : []);
-    if (Array.isArray(freshWarehouses) && freshWarehouses.length > 0) setWarehouses(freshWarehouses);
-
-    return {
-      purchaseOrders: Array.isArray(freshOrders)
-        ? freshOrders.filter(order => order.status === 'ORDERED' || order.status === 'PARTIAL').length
-        : 0,
-      transfers: Array.isArray(freshTransfers)
-        ? freshTransfers.filter(transfer => transfer.status === 'IN_TRANSIT' || transfer.status === 'PARTIALLY_RECEIVED').length
-        : 0,
-    };
-  }, []);
 
   const renderView = () => {
     switch (currentView) {
