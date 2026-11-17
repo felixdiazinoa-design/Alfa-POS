@@ -514,3 +514,44 @@ aparte), con dos atajos para que no duela:
 Con exclusividad por documento, la pregunta de `received_qty` **absoluto vs
 incremental** pierde riesgo: solo una PDA escribe. Aun así se mantiene la
 recomendación de `idempotency_key` para reintentos offline.
+
+### 10.9 Respuestas ronda 3 — ubicación configurable y mermas (2026-11-17)
+
+**4.3 → opción B: la ubicación es OPCIONAL y CONFIGURABLE en la PDA.**
+Motivo del cliente: *“el que recibe no sabe dónde la van a ubicar”*. Es coherente:
+quien descarga no es quien acomoda.
+
+Especificación derivada:
+
+| Pieza | Definición |
+|---|---|
+| `requireLocation` | Bandera **por terminal**, en Ajustes → Recepción (como la tarifa). Por defecto **apagada**. |
+| `defaultLocationId` | Ubicación de tránsito del local (tipo `STAGING`/`DOCK`, p. ej. `MUELLE-01`). Es donde caen las líneas que no se ubican. |
+| Con `requireLocation = false` | Se puede confirmar sin ubicación. Las líneas sin ubicación se envían con `location_id` de la ubicación por defecto (o `null` si no hay). |
+| Con `requireLocation = true` | No deja confirmar sin ubicación por línea (atajo “Ubicar todo en…”). |
+| Consecuencia | Hace falta que el ERP exponga **“recibido sin ubicar”** (líneas con `location_id` nulo o en STAGING), si no la deuda de ubicación se vuelve invisible. |
+
+**4.4 → los dañados van al ALMACÉN DE MERMAS**, configurado a nivel sucursal/empresa.
+
+| Pieza | Definición |
+|---|---|
+| Quién elige la ubicación de mermas | **Nadie en la PDA**: se toma la configurada como merma de la sucursal o de la empresa. La PDA no la toca. |
+| ¿Es obligatoria con dañados? | **Sí.** Si hay `damaged_qty > 0`, tiene que existir el almacén de mermas. |
+| Si no existe | **Se bloquea** la confirmación y se pide crearlo (“Configura el almacén de mermas”). No se permite “avisar y seguir”. |
+| Campo del contrato | `quarantine_location_id` de la cabecera = ubicación de mermas resuelta por el ERP. |
+
+Estados de error que la PDA debe poder mostrar:
+
+- `WMS_RECEIPT_NOT_FOUND` → “No hay recepción creada (la crea el ERP)”.
+- `WMS_RECEIPT_LOCKED` → “Recepción tomada por otra PDA” (+ titular y antigüedad).
+- `WMS_MERMAS_LOCATION_MISSING` → “Falta el almacén de mermas: créalo en el ERP”.
+- `WMS_LOCATION_CAPACITY_EXCEEDED` → “La ubicación se llenó”.
+- `WMS_RECEIPT_ALREADY_COMPLETED` → “Esta recepción ya se confirmó”.
+
+### 10.10 Lo que sigue abierto (3 puntos, con recomendación)
+
+| # | Tema | Recomendación |
+|---|---|---|
+| 1 | `received_qty` al confirmar: ¿incremental o absoluto? | **Incremental por sesión** + `idempotency_key` (el bloqueo por PDA ya evita escrituras concurrentes). |
+| 2 | Bloqueo del documento | En el **ERP**, con `claim → heartbeat → release`, TTL 15 min, takeover con motivo, `409 WMS_RECEIPT_LOCKED`. |
+| 3 | Campos que faltan en el WMS | `received_by`, `discrepancy_reason`, `idempotency_key`, `cost` por línea (o al menos los dos primeros en `metadata`). |
