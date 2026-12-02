@@ -23,8 +23,8 @@ import {
    BusinessConfig, User as UserType, RoleDefinition,
    DeviceRole, DeviceFormFactor, DeviceOrientation,
    Customer, Product, CartItem, Transaction, ParkedTicket, Warehouse, NCFType, FiscalDocumentCode,
-   PaymentEntry, Table, Reservation, ZReport, Room, Permission, ProductPrice, RedeemedCouponRef, ProductVariant,
-   OrderServiceType, CashMovement, LoyaltyRedemption
+   PaymentEntry, Table, Reservation, ReservationAdvancePayment, ZReport, Room, Permission, ProductPrice, RedeemedCouponRef, ProductVariant,
+   OrderServiceType, CashMovement, CashMovementMeta, LoyaltyRedemption
 } from '../types';
 import { hasProductPromotion } from '../utils/promotionEngine';
 import { getDefaultFiscalProvider, getEffectiveFiscalComplianceConfig, getFiscalReserveAlert, isTerminalFiscalReceiptRequired, mapElectronicFiscalCodeToLegacy, resolveCreditNoteFiscalCode, resolveSaleFiscalCode } from '../utils/fiscal/fiscalHelpers';
@@ -93,6 +93,19 @@ import VirtualKeyboard from './VirtualKeyboard';
 import NumericKeypad from './NumericKeypad';
 import SafetyGateModal from './SafetyGateModal';
 import { printReservation } from '../utils/printer';
+import ReservationAdvanceModal from './ReservationAdvanceModal';
+import {
+   buildReservationAdvanceBreakdown,
+   buildReservationAdvancePaymentEntries,
+   buildReservationAdvanceRecord,
+   computeMinimumAdvance,
+   reservationNeedsMoreAdvance,
+   resolveReservationAdvances,
+   resolveReservationCollected,
+   sumReservationAdvances,
+   validateReservationAdvance,
+   type ReservationAdvanceDraft,
+} from '../utils/reservationAdvance';
 import MobileCartButton from './MobileCartButton';
 import {
    beginPosInteraction,
@@ -218,7 +231,7 @@ export interface POSInterfaceProps {
    onOpenCustomers: () => void;
    onOpenHistory: () => void;
    onOpenFinance: (initialCashMovementType?: 'IN' | 'OUT' | 'X_REPORT') => void;
-   onRegisterCashMovement?: (type: 'IN' | 'OUT', amount: number, reason: string) => CashMovement | void | Promise<CashMovement | void>;
+   onRegisterCashMovement?: (type: 'IN' | 'OUT', amount: number, reason: string, meta?: CashMovementMeta) => CashMovement | void | Promise<CashMovement | void>;
    onOpenZReport?: () => void;
    onOpenInventoryTracking: (productId?: string) => void;
    onOpenAudit?: () => void;
@@ -2290,6 +2303,24 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    // Acciones por línea del ticket denso (modo supermercado)
    const [lineDiscountCartId, setLineDiscountCartId] = useState<string | null>(null);
    const [sellerPickerCartId, setSellerPickerCartId] = useState<string | null>(null);
+   // Alcance del selector de vendedor: una línea concreta o todo el ticket.
+   const [sellerPickerScope, setSellerPickerScope] = useState<'LINE' | 'TICKET'>('LINE');
+   // Vendedor del ticket: se escribe en todas las líneas y lo heredan las nuevas.
+   const [ticketSellerId, setTicketSellerId] = useState<string | null>(null);
+   const ticketSellerRef = useRef<string | null>(null);
+   useEffect(() => {
+      ticketSellerRef.current = ticketSellerId;
+   }, [ticketSellerId]);
+   // Un ticket recuperado (en espera, reserva, mesa) ya trae vendedor en sus líneas.
+   useEffect(() => {
+      if (ticketSellerId) return;
+      const ids = Array.from(new Set(cart.map(item => item.salespersonId).filter(Boolean))) as string[];
+      if (ids.length === 1) setTicketSellerId(ids[0]);
+   }, [cart, ticketSellerId]);
+   // Ticket nuevo: al vaciarse el carrito no arrastra el vendedor anterior.
+   useEffect(() => {
+      if (cart.length === 0 && ticketSellerId) setTicketSellerId(null);
+   }, [cart.length, ticketSellerId]);
    // Operaciones de lealtad en cola: alimenta el chip 'N pendientes' del resumen.
    const [pendingLoyaltyOps, setPendingLoyaltyOps] = useState(0);
    const [showLoyaltySyncPanel, setShowLoyaltySyncPanel] = useState(false);
@@ -2577,7 +2608,9 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    const [isPrintingReservationReceipt, setIsPrintingReservationReceipt] = useState(false);
    const [showRecoverReservationModal, setShowRecoverReservationModal] = useState(false);
    const [reservationCustomerId, setReservationCustomerId] = useState<string>('');
-   const [reservationAdvanceInput, setReservationAdvanceInput] = useState<string>('0');
+   const [showReservationAdvanceModal, setShowReservationAdvanceModal] = useState(false);
+   const [reservationAdvanceTarget, setReservationAdvanceTarget] = useState<Reservation | null>(null);
+   const [isSavingReservationAdvance, setIsSavingReservationAdvance] = useState(false);
    const [reservationDeliveryDate, setReservationDeliveryDate] = useState<string>('');
    const [reservationSearchTerm, setReservationSearchTerm] = useState<string>('');
    const [reservationCustomerFilterId, setReservationCustomerFilterId] = useState<string | null>(null);
@@ -3448,6 +3481,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                subtotalizedBy: undefined,
                quantity: existing.quantity + quantity,
                isReturnLine: existing.isReturnLine || quantity < 0,
+               // Si la línea entró sin vendedor, hereda el del ticket.
+               salespersonId: existing.salespersonId || ticketSellerRef.current || undefined,
                appliedTaxIds: effectiveTaxIds,
                createdAt: existing.createdAt || new Date().toISOString(),
                production_area_id: resolveProductionAreaId(existing) || productionAreaId || undefined,
@@ -3483,6 +3518,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             // y la línea muestra 'Descuento aplicado' sin que exista.
             originalPrice: resolveVariantSalesPrice(selectedVariant, getProductPrice(product)),
             trackingData,
+            // Las líneas nuevas heredan el vendedor del ticket.
+            salespersonId: ticketSellerRef.current || undefined,
             ...consignmentPatch,
          };
          markInteractionStateUpdate(trace, (cart || []).length + 2);
@@ -4428,24 +4465,49 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       setActiveCartItemId((current) => (current === cartId ? null : cartId));
    }, []);
 
-   const renderTicketBrand = useCallback((compact = false) => (
-      <div className={`inline-flex items-center ${compact ? 'gap-2' : 'gap-2.5'}`}>
-         <svg
-            className={compact ? 'h-6 w-6 shrink-0' : 'h-8 w-8 shrink-0'}
-            viewBox="0 0 64 64"
-            aria-hidden="true"
-         >
-            <path fill="#132124" d="M7 52 26.5 12 35 29.2 23.8 52Z" />
-            <path fill="#00A7A0" d="M29.8 8H43l14 29.3-16.4-5.8Z" />
-            <path fill="#B8E336" d="m38.8 35 16.8 6L61 52H46.7Z" />
-            <path fill="#F4F7F6" d="m28.4 33.4 6.2 12.7L31.7 52h-8Z" />
-         </svg>
-         <span className={`whitespace-nowrap font-black tracking-[-0.02em] ${compact ? 'text-[0.95rem]' : 'text-[1.15rem]'}`}>
-            <span className="text-[#132124]">ALFA</span>
-            <span className="text-[#00A7A0]">-POS</span>
-         </span>
-      </div>
-   ), []);
+   /**
+    * Cabecera del ticket: un solo sistema para todos los controles.
+    * 48 px de alto, radio 16 px, tile de 32 px y etiqueta de 8.5 px.
+    * Las etiquetas se muestran cuando la cabecera tiene ancho (supermercado);
+    * en la barra lateral estrecha quedan sólo los iconos con tooltip.
+    */
+   const showHeaderLabels = isRetailMode;
+   const HEADER_CTRL_LABEL = 'block text-[8.5px] font-black uppercase leading-none tracking-[0.16em] text-[#9DAEAD]';
+   const HEADER_CTRL_VALUE = 'mt-1 block truncate text-[10.5px] font-black uppercase leading-none tracking-[0.02em]';
+
+   /**
+    * Identidad del cajero en el encabezado: sustituye al logo de la marca.
+    * Foto (o inicial) + nombre + caja. Los datos ya vienen del usuario de sesión
+    * y del terminal activo, así que no hay estado nuevo que mantener.
+    */
+   const renderCashierIdentity = useCallback((compact = false) => {
+      const displayName = String(currentUser?.name || '').trim() || 'Cajero';
+      const initial = displayName.charAt(0).toUpperCase();
+      return (
+         <div className={`flex min-w-0 items-center ${compact ? 'gap-2' : 'gap-2.5'}`}>
+            <div className={`relative shrink-0 ${compact ? 'h-9 w-9' : 'h-11 w-11'}`}>
+               <div className="h-full w-full overflow-hidden rounded-full border border-[#E2E8E7] bg-[#E8F4F3] shadow-inner">
+                  {currentUser?.photo ? (
+                     <img src={currentUser.photo} alt={displayName} className="h-full w-full object-cover" />
+                  ) : (
+                     <div className="flex h-full w-full items-center justify-center font-black text-[#00877F]" style={{ fontSize: compact ? 13 : 16 }}>
+                        {initial}
+                     </div>
+                  )}
+               </div>
+               <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />
+            </div>
+            <div className="min-w-0 leading-tight">
+               <p className={`truncate font-black text-[#132124] ${compact ? 'max-w-[92px] text-[11px]' : 'max-w-[150px] text-sm'}`} title={displayName}>
+                  {displayName}
+               </p>
+               <p className={`mt-0.5 truncate font-black uppercase text-[#8A9A99] ${compact ? 'text-[8.5px] tracking-[0.14em]' : 'text-[9px] tracking-[0.16em]'}`}>
+                  Cajero <span className="text-[#C9D8D7]">·</span> <span className="text-[#C0392B]">{terminalDisplayLabel}</span>
+               </p>
+            </div>
+         </div>
+      );
+   }, [currentUser?.name, currentUser?.photo, terminalDisplayLabel]);
    const cartQuantity = useMemo(
       () => processedCart.reduce((sum, item) => sum + Math.abs(Number(item.quantity || 0)), 0),
       [processedCart]
@@ -4571,8 +4633,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    }, [config, isTaxIncluded, activeTerminalConfig, baseCurrency.symbol, isSelectedCustomerTaxExempt, appliedServiceTaxPolicy.taxIds]);
    const reservationAdvanceApplied = activeRecoveredReservation
       ? (isRecoveredUberOrder
-         ? Math.min(activeRecoveredReservation.prepaidPayment?.amount || activeRecoveredReservation.balancePaid || 0, cartTotal)
-         : Math.min(activeRecoveredReservation.balancePaid || 0, cartTotal))
+         ? Math.min(activeRecoveredReservation.prepaidPayment?.amount || resolveReservationCollected(activeRecoveredReservation), cartTotal)
+         : Math.min(resolveReservationCollected(activeRecoveredReservation), cartTotal))
       : 0;
    const reservationBalanceDue = isRecoveredUberOrder
       ? 0
@@ -4764,7 +4826,66 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       selectedCustomer?.name,
    ]);
 
-   const handleCreateReservation = async () => {
+   /**
+    * Registra en caja el efectivo de cada anticipo.
+    *
+    * El dinero se recibe antes de guardar la reserva: si el movimiento de caja
+    * falla, no se crea la reserva con un abono "fantasma". Los métodos que no
+    * son efectivo no tocan la caja y quedan respaldados por su referencia.
+    */
+   const registerReservationAdvanceMovements = useCallback(async (
+      rows: ReservationAdvanceDraft[],
+      context: { reservationId: string; reservationCode: string },
+   ): Promise<ReservationAdvancePayment[]> => {
+      const records: ReservationAdvancePayment[] = [];
+      for (const row of rows) {
+         const record = buildReservationAdvanceRecord(row, {
+            terminalId,
+            userId: currentUser.id,
+            userName: currentUser.name,
+            currencyCode: baseCurrency.code,
+         }, String(records.length + 1));
+
+         if (row.method === 'CASH' && record.amount > 0) {
+            if (!onRegisterCashMovement) {
+               throw new Error('No hay permiso para registrar ingresos de caja. Cobra el anticipo con otro método o solicita autorización.');
+            }
+            const movement = await onRegisterCashMovement(
+               'IN',
+               record.amount,
+               `Anticipo reserva ${context.reservationCode}`,
+               {
+                  movementKind: 'RESERVATION_ADVANCE',
+                  reservationId: context.reservationId,
+                  reservationCode: context.reservationCode,
+                  paymentMethodId: record.methodId,
+                  reference: record.reference,
+               },
+            );
+            if (!movement) {
+               throw new Error('No se pudo registrar el anticipo en caja. Verifica que el turno esté abierto y tus permisos.');
+            }
+            record.cashMovementId = movement.id;
+            if (activeTerminalConfig?.workflow?.session?.autoPrintCashMovementReceipt) {
+               void printCashMovementReceipt(movement, config);
+            }
+         }
+
+         records.push(record);
+      }
+      return records;
+   }, [
+      activeTerminalConfig?.workflow?.session?.autoPrintCashMovementReceipt,
+      baseCurrency.code,
+      config,
+      currentUser.id,
+      currentUser.name,
+      onRegisterCashMovement,
+      terminalId,
+   ]);
+
+   /** Valida el ticket y abre el paso de cobro del anticipo. */
+   const handleReservationSubmit = () => {
       if (cart.length === 0) {
          alert('No hay artículos en el ticket para reservar.');
          return;
@@ -4781,18 +4902,46 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          return;
       }
 
-      const advance = Math.max(0, parseFloat(reservationAdvanceInput || '0') || 0);
-      const minAdvance = reservationPolicy.requireAdvance
-         ? (cartTotal * (Math.max(0, reservationPolicy.minimumAdvancePercent || 0) / 100))
-         : 0;
-
-      if (reservationPolicy.requireAdvance && advance < minAdvance) {
-         alert(`Anticipo insuficiente. Mínimo requerido: ${baseCurrency.symbol}${minAdvance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${reservationPolicy.minimumAdvancePercent}%).`);
+      // Al editar no se vuelve a cobrar: los anticipos ya registrados se conservan.
+      if (isEditingRecoveredReservation) {
+         void handleCreateReservation([]);
          return;
       }
 
-      if (advance > cartTotal) {
-         alert('El abono no puede exceder el total de la reserva.');
+      setReservationAdvanceTarget(null);
+      setShowReservationAdvanceModal(true);
+   };
+
+   const handleCreateReservation = async (advanceRows: ReservationAdvanceDraft[] = []) => {
+      if (cart.length === 0) {
+         alert('No hay artículos en el ticket para reservar.');
+         return;
+      }
+
+      const customer = customers.find(c => c.id === reservationCustomerId) || selectedCustomer;
+      if (!customer) {
+         alert(`Debe seleccionar un cliente para ${isEditingRecoveredReservation ? 'actualizar' : 'crear'} la reserva.`);
+         return;
+      }
+
+      if (!reservationDeliveryDate) {
+         alert('Debe indicar la fecha de entrega de la reserva.');
+         return;
+      }
+
+      const alreadyCollected = editableRecoveredReservation
+         ? resolveReservationCollected(editableRecoveredReservation)
+         : 0;
+
+      const advanceError = validateReservationAdvance({
+         payments: advanceRows,
+         total: cartTotal,
+         policy: reservationPolicy,
+         alreadyCollected,
+         currencySymbol: baseCurrency.symbol,
+      });
+      if (advanceError) {
+         alert(advanceError);
          return;
       }
 
@@ -4811,46 +4960,133 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          return;
       }
 
-      const reservation: Reservation = {
-         id: reservationId,
-         code: reservationCode,
-         qrPayload,
-         customerId: customer.id,
-         customerName: customer.name,
-         total: cartTotal,
-         balancePaid: advance,
-         expiryDate: editableRecoveredReservation?.expiryDate || expiryDate.toISOString(),
-         status: 'ACTIVE',
-         items: reservationItems,
-         warehouseId,
-         deliveryDate: reservationDeliveryDate ? new Date(`${reservationDeliveryDate}T00:00:00`).toISOString() : undefined,
-         terminalId,
-         createdById: editableRecoveredReservation?.createdById || currentUser.id,
-         createdByName: editableRecoveredReservation?.createdByName || currentUser.name,
-         createdAt: editableRecoveredReservation?.createdAt || now.toISOString(),
-         updatedAt: now.toISOString()
-      };
+      setIsSavingReservationAdvance(true);
+      try {
+         const newAdvances = await registerReservationAdvanceMovements(advanceRows, {
+            reservationId,
+            reservationCode,
+         });
+         const advancePayments = [
+            ...(editableRecoveredReservation ? resolveReservationAdvances(editableRecoveredReservation) : []),
+            ...newAdvances,
+         ];
+         const collected = sumReservationAdvances(advancePayments);
 
-      await db.saveDocument('reservations', reservation);
-      if (editableRecoveredReservation) {
-         const previousWarehouseId = editableRecoveredReservation.warehouseId || defaultSalesWarehouseId || 'wh_central';
-         await transferStockToCommitted(editableRecoveredReservation.items || [], previousWarehouseId, products, 'RELEASE');
-         await transferStockToCommitted(reservation.items, warehouseId, products, 'COMMIT');
-      } else {
-         await transferStockToCommitted(reservation.items, warehouseId, products, 'COMMIT');
+         const reservation: Reservation = {
+            id: reservationId,
+            code: reservationCode,
+            qrPayload,
+            customerId: customer.id,
+            customerName: customer.name,
+            total: cartTotal,
+            balancePaid: collected,
+            advancePayments,
+            expiryDate: editableRecoveredReservation?.expiryDate || expiryDate.toISOString(),
+            status: 'ACTIVE',
+            items: reservationItems,
+            warehouseId,
+            deliveryDate: reservationDeliveryDate ? new Date(`${reservationDeliveryDate}T00:00:00`).toISOString() : undefined,
+            terminalId,
+            createdById: editableRecoveredReservation?.createdById || currentUser.id,
+            createdByName: editableRecoveredReservation?.createdByName || currentUser.name,
+            createdAt: editableRecoveredReservation?.createdAt || now.toISOString(),
+            updatedAt: now.toISOString()
+         };
+
+         await db.saveDocument('reservations', reservation);
+         if (editableRecoveredReservation) {
+            const previousWarehouseId = editableRecoveredReservation.warehouseId || defaultSalesWarehouseId || 'wh_central';
+            await transferStockToCommitted(editableRecoveredReservation.items || [], previousWarehouseId, products, 'RELEASE');
+            await transferStockToCommitted(reservation.items, warehouseId, products, 'COMMIT');
+         } else {
+            await transferStockToCommitted(reservation.items, warehouseId, products, 'COMMIT');
+         }
+         await reloadReservations();
+
+         setShowReservationModal(false);
+         setShowReservationAdvanceModal(false);
+         setShowReservationReceipt(reservation);
+         setReservationDeliveryDate('');
+         setReservationCustomerId('');
+         recordCheckoutDiagnostic('CART_CLEAR_REQUEST', { items: cart, tableId: activeTable?.id, orderId: activeTable?.currentOrderId, reason: 'POS_CLEAR_03' });
+         onUpdateCart([]);
+         onSelectCustomer(null);
+         setActiveRecoveredReservation(null);
+         setSuccessToast(`Reserva ${reservation.code} ${isEditingRecoveredReservation ? 'actualizada' : 'creada'}`);
+      } catch (error: any) {
+         console.error('[RESERVATION_ADVANCE] No se pudo guardar la reserva:', error);
+         alert(error?.message || 'No se pudo guardar la reserva con su anticipo.');
+      } finally {
+         setIsSavingReservationAdvance(false);
       }
-      await reloadReservations();
+   };
 
-      setShowReservationModal(false);
-      setShowReservationReceipt(reservation);
-      setReservationAdvanceInput('0');
-      setReservationDeliveryDate('');
-      setReservationCustomerId('');
-      recordCheckoutDiagnostic('CART_CLEAR_REQUEST', { items: cart, tableId: activeTable?.id, orderId: activeTable?.currentOrderId, reason: 'POS_CLEAR_03' });
-      onUpdateCart([]);
-      onSelectCustomer(null);
-      setActiveRecoveredReservation(null);
-      setSuccessToast(`Reserva ${reservation.code} ${isEditingRecoveredReservation ? 'actualizada' : 'creada'}`);
+   /** Abre el cobro de un abono adicional para una reserva ya creada. */
+   const handleOpenReservationAdvance = useCallback((reservation: Reservation) => {
+      if (reservation.status !== 'ACTIVE' && reservation.status !== 'PENDING_DEPOSIT') {
+         setErrorToast('Solo se pueden abonar reservas activas.');
+         setTimeout(() => setErrorToast(null), 3000);
+         return;
+      }
+      setReservationAdvanceTarget(reservation);
+      setShowReservationAdvanceModal(true);
+   }, [setErrorToast]);
+
+   /** Suma un abono a una reserva existente sin tocar el ticket en curso. */
+   const handleAddReservationAdvance = async (reservation: Reservation, rows: ReservationAdvanceDraft[]) => {
+      const collected = resolveReservationCollected(reservation);
+      const error = validateReservationAdvance({
+         payments: rows,
+         total: reservation.total,
+         policy: reservationPolicy,
+         alreadyCollected: collected,
+         currencySymbol: baseCurrency.symbol,
+      });
+      if (error) {
+         alert(error);
+         return;
+      }
+      if (rows.length === 0) {
+         setShowReservationAdvanceModal(false);
+         setReservationAdvanceTarget(null);
+         return;
+      }
+
+      setIsSavingReservationAdvance(true);
+      try {
+         const newAdvances = await registerReservationAdvanceMovements(rows, {
+            reservationId: reservation.id,
+            reservationCode: reservation.code,
+         });
+         const advancePayments = [...resolveReservationAdvances(reservation), ...newAdvances];
+         const updated: Reservation = {
+            ...reservation,
+            advancePayments,
+            balancePaid: sumReservationAdvances(advancePayments),
+            updatedAt: new Date().toISOString(),
+         };
+         await db.saveDocument('reservations', updated);
+         await reloadReservations();
+         if (activeRecoveredReservation?.id === updated.id) {
+            setActiveRecoveredReservation(updated);
+         }
+         setShowReservationAdvanceModal(false);
+         setReservationAdvanceTarget(null);
+         setSuccessToast(`Abono registrado en la reserva ${reservation.code}`);
+      } catch (error: any) {
+         console.error('[RESERVATION_ADVANCE] No se pudo registrar el abono:', error);
+         alert(error?.message || 'No se pudo registrar el abono de la reserva.');
+      } finally {
+         setIsSavingReservationAdvance(false);
+      }
+   };
+
+   const handleReservationAdvanceConfirm = async (rows: ReservationAdvanceDraft[]) => {
+      if (reservationAdvanceTarget) {
+         await handleAddReservationAdvance(reservationAdvanceTarget, rows);
+         return;
+      }
+      await handleCreateReservation(rows);
    };
 
    const pointsEarned = useMemo(() => calculatePointsEarned(processedCart, config), [processedCart, config]);
@@ -4949,6 +5185,36 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       )));
       setSellerPickerCartId(null);
    }, [onUpdateCart]);
+
+   /**
+    * Vendedor del ticket = vendedor por defecto: al asignarlo se escribe en todas
+    * las líneas. Después cada línea se puede seguir cambiando en sus Acciones.
+    */
+   const assignSellerToTicket = useCallback((sellerId: string | null) => {
+      setTicketSellerId(sellerId);
+      onUpdateCart(prev => prev.map(item => ({ ...item, salespersonId: sellerId || undefined })));
+      setSellerPickerCartId(null);
+   }, [onUpdateCart]);
+
+   const openSellerPicker = useCallback((target: { mode: 'TICKET' } | { mode: 'LINE'; cartId: string }) => {
+      if (target.mode === 'TICKET') {
+         setSellerPickerScope('TICKET');
+         setSellerPickerCartId('__TICKET__');
+         return;
+      }
+      setSellerPickerScope('LINE');
+      setSellerPickerCartId(target.cartId);
+   }, []);
+
+   const ticketSellerLabel = useMemo(
+      () => (ticketSellerId ? resolveSalespersonLabel(ticketSellerId) : ''),
+      [ticketSellerId, resolveSalespersonLabel]
+   );
+   // Líneas que hoy llevan algún vendedor: alimenta el contador del chip.
+   const sellersOnLines = useMemo(
+      () => cart.filter(item => Boolean(item.salespersonId)).length,
+      [cart]
+   );
 
    const updateCartItem = async (updatedItem: CartItem | null, cartIdToDelete?: string) => {
       if (blockRecoveredUberOrderMutation('editar el pedido')) return;
@@ -5450,15 +5716,15 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             finalNcfType = fiscalStatus.type;
          }
 
-         const reservationAdvance = activeRecoveredReservation && !uberRecoveredOrder
-            ? Math.min(activeRecoveredReservation.balancePaid || 0, cartTotal)
-            : 0;
-         const reservationAdvancePayment: PaymentEntry = {
-            id: `ADV-${Date.now()}`,
-            method: 'ADVANCE',
-            amount: reservationAdvance,
-            timestamp: new Date()
-         };
+         // Anticipos de la reserva como forma de pago. Se conserva el método real
+         // en la etiqueta, pero el método contable es ADVANCE: el efectivo ya se
+         // contó en el turno donde se cobró y no debe volver al arqueo actual.
+         const reservationAdvancePayments = activeRecoveredReservation && !uberRecoveredOrder
+            ? buildReservationAdvancePaymentEntries(activeRecoveredReservation, cartTotal)
+            : [];
+         const reservationAdvance = Math.round(
+            reservationAdvancePayments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0) * 100,
+         ) / 100;
          // Canje EGO Club como forma de pago no monetaria, con su propia línea y motivo,
          // para que el cierre de caja cuadre contra el total del ticket.
          const redemptionPayment: PaymentEntry[] = loyaltyRedemptionApplied > 0 && loyaltyRedemption
@@ -5473,7 +5739,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             : [];
          const paymentsForTransaction = [
             ...payments,
-            ...(reservationAdvance > 0 ? [reservationAdvancePayment] : []),
+            ...reservationAdvancePayments,
             ...redemptionPayment,
          ];
          const creditAmount = sumCreditPaymentsBase(paymentsForTransaction);
@@ -6685,11 +6951,9 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       const today = new Date().toISOString().slice(0, 10);
       if (editableRecoveredReservation) {
          setReservationCustomerId(editableRecoveredReservation.customerId || selectedCustomer?.id || '');
-         setReservationAdvanceInput(String(editableRecoveredReservation.balancePaid || 0));
          setReservationDeliveryDate(formatDateForInput(editableRecoveredReservation.deliveryDate) || today);
       } else {
          setReservationCustomerId(selectedCustomer?.id || '');
-         setReservationAdvanceInput('0');
          setReservationDeliveryDate(today);
       }
       setShowReservationModal(true);
@@ -7210,6 +7474,27 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
 
    const renderQuickActionsPanel = () => (
       <div className="animate-in fade-in zoom-in-95 duration-200 mt-2">
+         {/* Vendedor del ticket: en la PDA este panel es la entrada principal. */}
+         <button
+            type="button"
+            data-testid="quick-actions-open-seller"
+            onClick={() => openSellerPicker({ mode: 'TICKET' })}
+            className="mb-3 flex w-full items-center justify-between rounded-2xl border border-teal-100 bg-teal-50 px-4 py-3 text-left text-sm font-black text-teal-800 shadow-sm transition-all hover:bg-teal-100"
+         >
+            <div className="flex items-center gap-3">
+               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/90 text-teal-600 shadow-sm">
+                  {ticketSellerId ? <UserCheck size={18} /> : <Users size={18} />}
+               </div>
+               <div className="flex min-w-0 flex-col">
+                  <span className="text-[10px] uppercase tracking-[0.22em] text-teal-500">Vendedor</span>
+                  <span className="truncate">{ticketSellerId ? ticketSellerLabel : 'Sin asignar · toca para elegir'}</span>
+                  <span className="mt-0.5 text-[10px] font-bold uppercase tracking-wide text-teal-600/80">
+                     {sellersOnLines > 0 ? `${sellersOnLines} línea${sellersOnLines === 1 ? '' : 's'} con vendedor` : 'Se aplica a todas las líneas'}
+                  </span>
+               </div>
+            </div>
+            <ChevronRight size={18} />
+         </button>
          <button
             onClick={onOpenHistory}
             className="mb-3 flex w-full items-center justify-between rounded-2xl border border-blue-100 bg-blue-50 px-4 py-3 text-left text-sm font-black text-blue-700 shadow-sm transition-all hover:bg-blue-100"
@@ -7919,7 +8204,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             < div className={`${isMobile ? 'flex' : 'hidden'} px-4 py-3 border-b border-gray-100 bg-white flex-col gap-3 shrink-0`} >
                <div className="flex justify-between items-start">
                   <div className="flex items-center gap-3">
-                     {renderTicketBrand(true)}
+                     {renderCashierIdentity(true)}
                      <button onClick={() => setMobileView('PRODUCTS')} className="h-10 w-10 -ml-2 rounded-xl bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors flex items-center justify-center">
                         <ArrowLeft size={24} />
                      </button>
@@ -7931,18 +8216,30 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                         ) : 'Ticket Actual'}
                      </h2>
                   </div>
-                  <div className="flex gap-1">
+                  <div className="flex items-center gap-1">
+                     {/* Vendedor del ticket: mismo control que en la barra de escritorio. */}
+                     <button
+                        onClick={() => openSellerPicker({ mode: 'TICKET' })}
+                        title={ticketSellerId ? `Vendedor del ticket: ${ticketSellerLabel}. Toca para cambiar.` : 'Asignar vendedor a todas las líneas del ticket'}
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                           ticketSellerId
+                              ? 'border-[#BFE6E2] bg-[#F6FCFB] text-[#00877F]'
+                              : 'border-dashed border-[#C9D8D7] bg-white text-[#9DAEAD] hover:border-[#00A7A0] hover:text-[#00877F]'
+                        }`}
+                     >
+                        {ticketSellerId ? <UserCheck size={18} /> : <Users size={18} />}
+                     </button>
                      {cart.length > 0 && (
                         <button
                            onClick={handleClearFreshCartItems}
                            disabled={!hasClearableFreshItems}
-                           className="flex h-9 w-9 items-center justify-center rounded-[10px] border border-[#F2DCD8] bg-white text-[#C0392B] transition-colors hover:bg-[#FDECEA] disabled:opacity-40"
+                           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#F2DCD8] bg-white text-[#C0392B] transition-colors hover:bg-[#FDECEA] disabled:opacity-40"
                            title={hasClearableFreshItems ? 'Borrar artículos nuevos' : 'No hay artículos nuevos para borrar'}
                         >
                            <Trash2 size={16} />
                         </button>
                      )}
-                     <button onClick={openParkAliasModal} className="flex h-9 w-9 items-center justify-center rounded-[10px] border border-[#E1E9E8] bg-white text-[#1B3034] transition-colors hover:bg-[#F4F7F6]" title="Guardar Ticket">
+                     <button onClick={openParkAliasModal} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E1E9E8] bg-white text-[#1B3034] transition-colors hover:bg-[#F4F7F6]" title="Guardar Ticket">
                         <Save size={20} />
                      </button>
                      {/* El botón 'Espera' del dock (acción PARK_LIST) aparece con la
@@ -7978,10 +8275,10 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      onClick={() => setRightSidebarTab('CART')}
                      aria-label={`Abrir carrito${cartQuantity > 0 ? ` con ${cartQuantity} artículos` : ''}`}
                      aria-pressed={rightSidebarTab === 'CART'}
-                     className={`group relative flex h-12 w-12 shrink-0 items-center justify-center rounded-[1.05rem] border transition-all duration-200 ${
+                     className={`group relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition-all duration-200 ${
                         rightSidebarTab === 'CART'
                            ? 'border-red-200 bg-gradient-to-br from-red-50 via-rose-50 to-red-100 text-red-700 shadow-[0_14px_30px_rgba(248,113,113,0.18)]'
-                           : 'border-slate-200 bg-white text-slate-500'
+                           : 'border-[#E2E8E7] bg-white text-slate-500'
                      }`}
                   >
                      <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-red-100 bg-white text-red-500 shadow-sm">
@@ -8002,10 +8299,10 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      onClick={() => setRightSidebarTab('ACTIONS')}
                      aria-label="Abrir acciones rápidas"
                      aria-pressed={rightSidebarTab === 'ACTIONS'}
-                     className={`group flex h-12 w-12 shrink-0 items-center justify-center rounded-[1.05rem] border transition-all duration-200 ${
+                     className={`group flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition-all duration-200 ${
                         rightSidebarTab === 'ACTIONS'
                            ? 'border-blue-200 bg-gradient-to-br from-blue-50 via-sky-50 to-blue-100 text-blue-700 shadow-[0_14px_30px_rgba(59,130,246,0.18)]'
-                           : 'border-slate-200 bg-white text-slate-500'
+                           : 'border-[#E2E8E7] bg-white text-slate-500'
                      }`}
                   >
                      <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-blue-100 bg-white text-blue-500 shadow-sm">
@@ -8060,9 +8357,9 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
 
             {/* DESKTOP: marca + mesa/comensales bajo el logo; retail: busqueda al centro; botones carrito/acciones alineados a la derecha (como APK 1.0.300) */}
             <div className={`pos-ticket-heading ${isMobile ? 'hidden' : 'flex'} px-5 py-3 border-b border-gray-100 bg-gray-50/50 flex-col gap-3 shrink-0 flex-none ${activeTable ? 'border-l-4 border-l-blue-500' : ''}`} >
-               <div data-testid="desktop-ticket-toolbar" className="flex w-full items-center justify-between gap-1">
+               <div data-testid="desktop-ticket-toolbar" className="flex w-full flex-wrap items-center justify-between gap-1">
                   <div className="flex min-w-0 shrink-0 items-center justify-start">
-                     {renderTicketBrand(!isRetailMode)}
+                     {renderCashierIdentity(!isRetailMode)}
                   </div>
 
                   {/* RETAIL MODE SEARCH BAR */}
@@ -8162,17 +8459,17 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      </div>
                   )}
 
-                  <div className="ml-auto flex shrink-0 items-center justify-end gap-1">
+                  <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
                      {cart.length > 0 && (
                         <button
                            onClick={handleClearFreshCartItems}
                            disabled={!hasClearableFreshItems}
                            aria-label="Borrar artículos nuevos del ticket"
                            title={hasClearableFreshItems ? 'Borrar artículos nuevos' : 'No hay artículos nuevos para borrar'}
-                           className={`group flex h-12 w-12 shrink-0 items-center justify-center rounded-[1.05rem] border transition-all duration-200 ${
+                           className={`group flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition-all duration-200 ${
                               hasClearableFreshItems
-                                 ? 'border-rose-200 bg-white text-rose-500 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700'
-                                 : 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-300'
+                                 ? 'border-rose-200 bg-white hover:border-rose-300 hover:bg-rose-50'
+                                 : 'cursor-not-allowed border-[#E2E8E7] bg-slate-50'
                            }`}
                         >
                            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition-all ${
@@ -8184,46 +8481,122 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            </span>
                         </button>
                      )}
-                     {/* Cliente y comprobante compactos, arriba a la derecha */}
-                     <div className="flex shrink-0 items-center gap-1.5">
-                        {selectedCustomer ? (
-                           <div className="flex items-center gap-1.5 rounded-xl border border-[#DEE7E6] bg-white px-2 py-1 shadow-sm">
-                              <UserPlus size={14} className="text-[#00A7A0]" />
-                              <span className="max-w-[140px] truncate text-[11px] font-black text-[#132124]">{selectedCustomer.name}</span>
-                              {egoClubTierLabel && (
-                                 <span className={`text-[9px] font-black uppercase tracking-wide px-1.5 py-0.5 rounded border ${getTierBadgeClass(selectedCustomer.tier)}`}>
-                                    {egoClubTierLabel}
+
+                     {/* Vendedor del ticket: al asignarlo se escribe en todas las líneas. */}
+                     {ticketSellerId ? (
+                        <div className={`inline-flex h-12 shrink-0 items-center rounded-2xl border border-[#BFE6E2] bg-[#F6FCFB] shadow-sm ${showHeaderLabels ? 'gap-1.5 pl-2 pr-1' : 'w-12 justify-center'}`}>
+                           <button
+                              type="button"
+                              onClick={() => openSellerPicker({ mode: 'TICKET' })}
+                              title={`Vendedor del ticket: ${ticketSellerLabel}. Toca para cambiar.`}
+                              className={`flex min-w-0 items-center ${showHeaderLabels ? 'gap-2 text-left' : 'justify-center'}`}
+                           >
+                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#CDEDE9] bg-white text-[#00877F]">
+                                 <UserCheck size={16} strokeWidth={2.3} />
+                              </span>
+                              {showHeaderLabels && (
+                                 <span className="min-w-0">
+                                    <span className={HEADER_CTRL_LABEL}>Vendedor</span>
+                                    <span className={`${HEADER_CTRL_VALUE} max-w-[120px] text-[#132124]`}>{ticketSellerLabel}</span>
                                  </span>
                               )}
+                              {showHeaderLabels && sellersOnLines > 0 && (
+                                 <span className="ml-0.5 inline-flex min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[#00A7A0] px-1 py-0.5 text-[9px] font-black leading-none text-white">
+                                    {sellersOnLines}
+                                 </span>
+                              )}
+                           </button>
+                           {showHeaderLabels && (
+                              <button
+                                 type="button"
+                                 onClick={() => assignSellerToTicket(null)}
+                                 title="Quitar vendedor del ticket"
+                                 className="rounded-lg p-1 text-[#9DAEAD] transition-colors hover:bg-white hover:text-[#C0392B]"
+                              >
+                                 <X size={13} />
+                              </button>
+                           )}
+                        </div>
+                     ) : (
+                        <button
+                           type="button"
+                           onClick={() => openSellerPicker({ mode: 'TICKET' })}
+                           title="Asignar vendedor a todas las líneas del ticket"
+                           className={`inline-flex h-12 shrink-0 items-center rounded-2xl border border-dashed border-[#C9D8D7] bg-white transition-all hover:border-[#00A7A0] hover:shadow-sm ${showHeaderLabels ? 'gap-2 pl-2 pr-3' : 'w-12 justify-center'}`}
+                        >
+                           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-teal-100 bg-teal-50 text-[#00877F]">
+                              <Users size={16} strokeWidth={2.3} />
+                           </span>
+                           {showHeaderLabels && (
+                              <span className="text-left">
+                                 <span className={HEADER_CTRL_LABEL}>Vendedor</span>
+                                 <span className={`${HEADER_CTRL_VALUE} text-[#B45309]`}>Sin asignar</span>
+                              </span>
+                           )}
+                        </button>
+                     )}
+
+                     {/* Cliente del ticket: misma anatomía que el vendedor. */}
+                     {selectedCustomer ? (
+                        <div className={`inline-flex h-12 shrink-0 items-center rounded-2xl border border-[#DEE7E6] bg-white shadow-sm ${showHeaderLabels ? 'gap-1.5 pl-2 pr-1' : 'w-12 justify-center'}`}>
+                           <button
+                              type="button"
+                              onClick={onOpenCustomers}
+                              title={`Cliente del ticket: ${selectedCustomer.name}. Toca para cambiar.`}
+                              className={`flex min-w-0 items-center ${showHeaderLabels ? 'gap-2 text-left' : 'justify-center'}`}
+                           >
+                              <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-blue-100 bg-blue-50 text-blue-600">
+                                 {resolveCustomerImageSrc(selectedCustomer) ? (
+                                    <img src={resolveCustomerImageSrc(selectedCustomer)!} alt={selectedCustomer.name} className="h-full w-full object-cover" />
+                                 ) : (
+                                    <UserCheck size={16} strokeWidth={2.3} />
+                                 )}
+                              </span>
+                              {showHeaderLabels && (
+                                 <span className="min-w-0">
+                                    <span className={HEADER_CTRL_LABEL}>Cliente</span>
+                                    <span className={`${HEADER_CTRL_VALUE} max-w-[120px] text-[#132124]`}>{selectedCustomer.name}</span>
+                                 </span>
+                              )}
+                           </button>
+                           {showHeaderLabels && (
                               <button
                                  type="button"
                                  onClick={() => onSelectCustomer(null)}
                                  title="Quitar cliente del ticket"
-                                 className="rounded p-0.5 text-[#9DAEAD] transition-colors hover:text-[#C0392B]"
+                                 className="rounded-lg p-1 text-[#9DAEAD] transition-colors hover:bg-[#F4F7F6] hover:text-[#C0392B]"
                               >
-                                 <X size={12} />
+                                 <X size={13} />
                               </button>
-                           </div>
-                        ) : (
-                           <button
-                              type="button"
-                              onClick={onOpenCustomers}
-                              title="Asignar cliente al ticket"
-                              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-dashed border-[#C9D8D7] bg-white px-2.5 text-[10px] font-black uppercase tracking-wide text-[#6C7F80] transition-colors hover:border-[#00A7A0] hover:text-[#00877F]"
-                           >
-                              <UserPlus size={14} /> Cliente
-                           </button>
-                        )}
-                     </div>
+                           )}
+                        </div>
+                     ) : (
+                        <button
+                           type="button"
+                           onClick={onOpenCustomers}
+                           title="Asignar cliente al ticket"
+                           className={`inline-flex h-12 shrink-0 items-center rounded-2xl border border-dashed border-[#C9D8D7] bg-white transition-all hover:border-[#00A7A0] hover:shadow-sm ${showHeaderLabels ? 'gap-2 pl-2 pr-3' : 'w-12 justify-center'}`}
+                        >
+                           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-blue-100 bg-blue-50 text-blue-600">
+                              <UserPlus size={16} strokeWidth={2.3} />
+                           </span>
+                           {showHeaderLabels && (
+                              <span className="text-left">
+                                 <span className={HEADER_CTRL_LABEL}>Cliente</span>
+                                 <span className={`${HEADER_CTRL_VALUE} text-[#B45309]`}>Sin asignar</span>
+                              </span>
+                           )}
+                        </button>
+                     )}
 
                      <button
                         onClick={() => setRightSidebarTab('CART')}
                         aria-label={`Abrir carrito${cartQuantity > 0 ? ` con ${cartQuantity} artículos` : ''}`}
                         title={`Carrito${cartQuantity > 0 ? ` (${cartQuantity})` : ''}`}
-                        className={`group relative flex h-12 w-12 shrink-0 items-center justify-center rounded-[1.05rem] border transition-all duration-200 ${
+                        className={`group relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition-all duration-200 ${
                            rightSidebarTab === 'CART'
                               ? 'border-red-200 bg-gradient-to-br from-red-50 via-rose-50 to-red-100 text-red-700 shadow-[0_14px_30px_rgba(248,113,113,0.18)]'
-                              : 'border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50/70 hover:text-red-600'
+                              : 'border-[#E2E8E7] bg-white text-slate-500 hover:border-red-200 hover:bg-red-50/70 hover:text-red-600'
                         }`}
                      >
                         <span
@@ -8248,10 +8621,10 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                         onClick={() => setRightSidebarTab('ACTIONS')}
                         aria-label="Abrir acciones rápidas"
                         title="Acciones"
-                        className={`group flex h-12 w-12 shrink-0 items-center justify-center rounded-[1.05rem] border transition-all duration-200 ${
+                        className={`group flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition-all duration-200 ${
                            rightSidebarTab === 'ACTIONS'
                               ? 'border-blue-200 bg-gradient-to-br from-blue-50 via-sky-50 to-blue-100 text-blue-700 shadow-[0_14px_30px_rgba(59,130,246,0.18)]'
-                              : 'border-slate-200 bg-white text-slate-500 hover:border-blue-200 hover:bg-blue-50/70 hover:text-blue-600'
+                              : 'border-[#E2E8E7] bg-white text-slate-500 hover:border-blue-200 hover:bg-blue-50/70 hover:text-blue-600'
                         }`}
                      >
                         <span
@@ -8434,7 +8807,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   onRemoveItem={(cartId) => updateCartItem(null, cartId)}
                   onDuplicateItem={duplicateCartLine}
                   onLineDiscount={(cartId) => setLineDiscountCartId(cartId)}
-                  onAssignSeller={(cartId) => setSellerPickerCartId(cartId)}
+                  onAssignSeller={(cartId) => openSellerPicker({ mode: 'LINE', cartId })}
                   onChangeQuantity={changeCartLineQuantity}
                   resolveSellerName={resolveSalespersonLabel}
                   containerStyle={isMobile ? bottomAwareScrollStyle : undefined}
@@ -9050,6 +9423,22 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            <QrCode size={18} />
                            <span className="text-[9px] font-bold uppercase">Cupón</span>
                         </button>
+                        {/* Vendedor del ticket: en la PDA es la vía para asignarlo a todas las líneas. */}
+                        <button
+                           type="button"
+                           data-testid="mobile-open-seller"
+                           onClick={() => openSellerPicker({ mode: 'TICKET' })}
+                           title={ticketSellerId ? `Vendedor del ticket: ${ticketSellerLabel}` : 'Asignar vendedor a todas las líneas'}
+                           className={`relative flex h-12 min-w-[58px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 shadow-sm active:scale-95 ${ticketSellerId ? 'bg-white text-teal-700 ring-2 ring-teal-600' : 'bg-teal-600 text-white shadow-teal-600/25'}`}
+                        >
+                           {ticketSellerId ? <UserCheck size={18} /> : <Users size={18} />}
+                           <span className="text-[9px] font-bold uppercase">Vend.</span>
+                           {sellersOnLines > 0 && (
+                              <span className={`absolute -right-1 -top-1 inline-flex min-w-[16px] items-center justify-center rounded-full px-1 py-0.5 text-[8px] font-black leading-none ${ticketSellerId ? 'bg-teal-600 text-white' : 'bg-white text-teal-700'}`}>
+                                 {sellersOnLines}
+                              </span>
+                           )}
+                        </button>
                         {canReceiveConsignments && (
                            <button onClick={() => {
                               setShowConsignmentModal(true);
@@ -9290,17 +9679,44 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             );
          })()}
 
-         {/* Vendedor por línea */}
+         {/* Vendedor: por línea o para todo el ticket */}
          {sellerPickerCartId && (() => {
-            const line = processedCart.find(item => item.cartId === sellerPickerCartId);
-            if (!line) return null;
+            const isTicketScope = sellerPickerScope === 'TICKET';
+            const line = isTicketScope ? null : processedCart.find(item => item.cartId === sellerPickerCartId);
+            if (!isTicketScope && !line) return null;
+            const activeSellerId = isTicketScope ? ticketSellerId : line?.salespersonId;
+            const ticketLines = processedCart.length;
+            const assign = (sellerId: string | null) => {
+               if (isTicketScope) {
+                  assignSellerToTicket(sellerId);
+                  return;
+               }
+               void assignSellerToCartLine(line!.cartId!, sellerId);
+            };
             return (
                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
                   <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl">
                      <div className="flex items-start justify-between border-b border-[#E1E9E8] px-5 py-4">
                         <div>
-                           <p className="text-[10px] font-black uppercase tracking-[0.18em] text-[#9DAEAD]">Asignar vendedor</p>
-                           <p className="mt-1 text-sm font-black text-[#132124]">{line.name}</p>
+                           <p className="text-[10px] font-black uppercase tracking-[0.18em] text-[#9DAEAD]">
+                              {isTicketScope ? 'Vendedor del ticket' : 'Vendedor de la línea'}
+                           </p>
+                           <p className="mt-1 text-sm font-black text-[#132124]">
+                              {isTicketScope
+                                 ? (ticketLines === 0
+                                    ? 'Para las líneas que agregues'
+                                    : ticketLines === 1
+                                       ? 'A la única línea del ticket'
+                                       : `A las ${ticketLines} líneas del ticket`)
+                                 : line!.name}
+                           </p>
+                           {isTicketScope && (
+                              <p className="mt-1 text-[11px] font-semibold text-[#6C7F80]">
+                                 {ticketLines === 0
+                                    ? 'El ticket aún está vacío: se aplicará a cada línea que agregues.'
+                                    : 'Se aplica a todas las líneas; después puedes cambiarlas una por una en Acciones.'}
+                              </p>
+                           )}
                         </div>
                         <button onClick={() => setSellerPickerCartId(null)} className="rounded-lg p-1.5 text-[#9DAEAD] hover:bg-[#F4F7F6]">
                            <X size={18} />
@@ -9313,12 +9729,12 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            </p>
                         )}
                         {salesUsers.map(seller => {
-                           const active = line.salespersonId === seller.id;
+                           const active = activeSellerId === seller.id;
                            return (
                               <button
                                  key={seller.id}
                                  type="button"
-                                 onClick={() => void assignSellerToCartLine(line.cartId!, seller.id)}
+                                 onClick={() => assign(seller.id)}
                                  className={`mb-1 flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left transition-colors ${active ? 'bg-[#E7F7F6] text-[#00877F]' : 'hover:bg-[#F4F7F6] text-[#1B3034]'}`}
                               >
                                  <span className="text-sm font-bold">{seller.name}</span>
@@ -9327,14 +9743,14 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            );
                         })}
                      </div>
-                     {line.salespersonId && (
+                     {activeSellerId && (
                         <div className="border-t border-[#E1E9E8] p-3">
                            <button
                               type="button"
-                              onClick={() => void assignSellerToCartLine(line.cartId!, null)}
+                              onClick={() => assign(null)}
                               className="w-full rounded-xl border border-[#F2DCD8] bg-[#FEF6F5] px-3 py-2 text-xs font-bold uppercase tracking-wide text-[#C0392B]"
                            >
-                              Quitar vendedor
+                              {isTicketScope ? 'Quitar vendedor del ticket' : 'Quitar vendedor'}
                            </button>
                         </div>
                      )}
@@ -9610,15 +10026,13 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                            <div>
-                              <label className="block text-[11px] font-black text-gray-500 uppercase tracking-widest mb-2">Monto de Abono</label>
-                              <input
-                                 type="number"
-                                 min={0}
-                                 step="0.01"
-                                 value={reservationAdvanceInput}
-                                 onChange={(e) => setReservationAdvanceInput(e.target.value)}
-                                 className="w-full p-3 rounded-xl border border-gray-200 font-bold text-sm outline-none focus:ring-2 focus:ring-amber-100"
-                              />
+                              <label className="block text-[11px] font-black text-gray-500 uppercase tracking-widest mb-2">Anticipo</label>
+                              <div className="w-full p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-sm font-bold text-emerald-800 flex items-center gap-2">
+                                 <Wallet size={16} className="shrink-0" />
+                                 {isEditingRecoveredReservation
+                                    ? `${baseCurrency.symbol}${resolveReservationCollected(editableRecoveredReservation).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} cobrado`
+                                    : 'Se cobra antes de guardar'}
+                              </div>
                            </div>
                            <div>
                               <label className="block text-[11px] font-black text-gray-500 uppercase tracking-widest mb-2">Fecha de Entrega</label>
@@ -9634,7 +10048,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                         <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs">
                            Vigencia: {reservationPolicy.validityDays} día(s)
                            {reservationPolicy.requireAdvance && (
-                              <span> • Anticipo mínimo: {reservationPolicy.minimumAdvancePercent}%</span>
+                              <span> • Anticipo mínimo: {reservationPolicy.minimumAdvancePercent}% ({baseCurrency.symbol}{computeMinimumAdvance(cartTotal, reservationPolicy).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})</span>
                            )}
                         </div>
 
@@ -9644,8 +10058,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                               <span>{baseCurrency.symbol}{cartTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                            </div>
                            <div className="flex justify-between text-gray-500 mt-1">
-                              <span>Saldo estimado</span>
-                              <span>{baseCurrency.symbol}{Math.max(0, cartTotal - (parseFloat(reservationAdvanceInput || '0') || 0)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                              <span>Saldo a cobrar al entregar</span>
+                              <span>{baseCurrency.symbol}{Math.max(0, cartTotal - (isEditingRecoveredReservation ? resolveReservationCollected(editableRecoveredReservation) : 0)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                            </div>
                         </div>
                      </div>
@@ -9653,12 +10067,36 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                         <button onClick={() => setShowReservationModal(false)} className="px-4 py-2 rounded-xl border border-gray-200 text-gray-600 font-bold hover:bg-gray-50">
                            Cancelar
                         </button>
-                        <button onClick={handleCreateReservation} className="px-5 py-2.5 rounded-xl bg-amber-600 text-white font-black hover:bg-amber-700 transition-all">
-                           {isEditingRecoveredReservation ? 'Actualizar Reserva' : 'Guardar Reserva'}
+                        <button onClick={handleReservationSubmit} className="px-5 py-2.5 rounded-xl bg-amber-600 text-white font-black hover:bg-amber-700 transition-all">
+                           {isEditingRecoveredReservation ? 'Actualizar Reserva' : 'Continuar al cobro'}
                         </button>
                      </div>
                   </div>
                </div>
+            )
+         }
+
+         {
+            showReservationAdvanceModal && (
+               <ReservationAdvanceModal
+                  total={reservationAdvanceTarget ? reservationAdvanceTarget.total : cartTotal}
+                  alreadyCollected={reservationAdvanceTarget ? resolveReservationCollected(reservationAdvanceTarget) : 0}
+                  policy={reservationPolicy}
+                  currencySymbol={baseCurrency.symbol}
+                  config={config}
+                  canRegisterCash={canRegisterCashMovement}
+                  isSaving={isSavingReservationAdvance}
+                  mode={reservationAdvanceTarget ? 'ADD' : 'CREATE'}
+                  reservationCode={reservationAdvanceTarget?.code}
+                  onClose={() => {
+                     if (isSavingReservationAdvance) return;
+                     setShowReservationAdvanceModal(false);
+                     setReservationAdvanceTarget(null);
+                     // Al cancelar el cobro se vuelve al paso de la reserva: el ticket no se pierde.
+                     if (!reservationAdvanceTarget) setShowReservationModal(true);
+                  }}
+                  onConfirm={handleReservationAdvanceConfirm}
+               />
             )
          }
 
@@ -9792,26 +10230,57 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                               }
 
                               const reservation = entry.reservation;
+                              const reservationAdvances = resolveReservationAdvances(reservation);
+                              const advanceBreakdown = buildReservationAdvanceBreakdown(reservationAdvances);
+                              const needsMoreAdvance = reservationNeedsMoreAdvance(reservation, reservationPolicy);
                               return (
-                                 <button
+                                 <div
                                     key={reservation.id}
-                                    onClick={() => handleRecoverReservation(reservation)}
-                                    className="w-full text-left p-4 rounded-xl border border-gray-100 hover:border-teal-300 hover:bg-teal-50 transition-all"
+                                    className={`rounded-xl border transition-all ${needsMoreAdvance ? 'border-amber-200 bg-amber-50/40' : 'border-gray-100'} hover:border-teal-300`}
                                  >
-                                    <div className="flex justify-between items-start gap-2">
-                                       <div>
-                                          <p className="font-black text-gray-800">{reservation.customerName}</p>
-                                          <p className="text-[11px] font-bold text-gray-500 mt-0.5">{reservation.code}</p>
+                                    <button
+                                       onClick={() => handleRecoverReservation(reservation)}
+                                       className="w-full text-left p-4 rounded-t-xl hover:bg-teal-50 transition-all"
+                                    >
+                                       <div className="flex justify-between items-start gap-2">
+                                          <div>
+                                             <p className="font-black text-gray-800">{reservation.customerName}</p>
+                                             <p className="text-[11px] font-bold text-gray-500 mt-0.5">{reservation.code}</p>
+                                          </div>
+                                          <div className="text-right">
+                                             <p className="text-xs font-black text-gray-800">{baseCurrency.symbol}{reservation.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                                             <p className="text-[11px] text-gray-500">
+                                                Abono: {baseCurrency.symbol}{resolveReservationCollected(reservation).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                {needsMoreAdvance && <span className="text-amber-700 font-black"> • Falta anticipo</span>}
+                                             </p>
+                                          </div>
                                        </div>
-                                       <div className="text-right">
-                                          <p className="text-xs font-black text-gray-800">{baseCurrency.symbol}{reservation.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
-                                          <p className="text-[11px] text-gray-500">Abono: {baseCurrency.symbol}{(reservation.balancePaid || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                                       <p className="text-[11px] text-gray-500 mt-2">
+                                          Vence: {new Date(reservation.expiryDate).toLocaleDateString()} {reservation.deliveryDate ? `• Entrega: ${new Date(reservation.deliveryDate).toLocaleDateString()}` : ''}
+                                       </p>
+                                    </button>
+                                    <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3">
+                                       <div className="flex flex-wrap gap-1">
+                                          {advanceBreakdown.map((line) => (
+                                             <span
+                                                key={`${reservation.id}-${line.label}`}
+                                                className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600"
+                                             >
+                                                {line.label}: {baseCurrency.symbol}{line.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                             </span>
+                                          ))}
+                                          {advanceBreakdown.length === 0 && (
+                                             <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">Sin anticipo</span>
+                                          )}
                                        </div>
+                                       <button
+                                          onClick={() => handleOpenReservationAdvance(reservation)}
+                                          className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-black text-emerald-700 hover:bg-emerald-100"
+                                       >
+                                          Registrar abono
+                                       </button>
                                     </div>
-                                    <p className="text-[11px] text-gray-500 mt-2">
-                                       Vence: {new Date(reservation.expiryDate).toLocaleDateString()} {reservation.deliveryDate ? `• Entrega: ${new Date(reservation.deliveryDate).toLocaleDateString()}` : ''}
-                                    </p>
-                                 </button>
+                                 </div>
                               );
                            })}
                            {recoverableOrders.length === 0 && (
@@ -9846,7 +10315,14 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                         <div className="p-4 rounded-xl border border-gray-100 bg-gray-50 text-sm">
                            <div className="flex justify-between"><span className="text-gray-500">Cliente</span><span className="font-bold text-gray-800">{showReservationReceipt.customerName}</span></div>
                            <div className="flex justify-between mt-1"><span className="text-gray-500">Total</span><span className="font-bold text-gray-800">{baseCurrency.symbol}{showReservationReceipt.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
-                           <div className="flex justify-between mt-1"><span className="text-gray-500">Abono</span><span className="font-bold text-gray-800">{baseCurrency.symbol}{(showReservationReceipt.balancePaid || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                           <div className="flex justify-between mt-1"><span className="text-gray-500">Anticipo cobrado</span><span className="font-bold text-emerald-700">{baseCurrency.symbol}{resolveReservationCollected(showReservationReceipt).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                           {buildReservationAdvanceBreakdown(resolveReservationAdvances(showReservationReceipt)).map((line) => (
+                              <div key={`receipt-advance-${line.label}`} className="flex justify-between mt-0.5 pl-3 text-[12px]">
+                                 <span className="text-gray-400">{line.label}</span>
+                                 <span className="font-semibold text-gray-600">{baseCurrency.symbol}{line.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                              </div>
+                           ))}
+                           <div className="flex justify-between mt-1"><span className="text-gray-500">Saldo</span><span className="font-bold text-gray-800">{baseCurrency.symbol}{Math.max(0, showReservationReceipt.total - resolveReservationCollected(showReservationReceipt)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                            <div className="flex justify-between mt-1"><span className="text-gray-500">Vence</span><span className="font-bold text-gray-800">{new Date(showReservationReceipt.expiryDate).toLocaleDateString()}</span></div>
                         </div>
                      </div>

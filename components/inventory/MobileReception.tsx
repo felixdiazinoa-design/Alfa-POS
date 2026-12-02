@@ -1,14 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Box,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Cloud,
   ClipboardList,
   Package,
+  RefreshCw,
   Search,
   Truck,
+  Warehouse as WarehouseIcon,
   Wifi,
   WifiOff,
   XCircle
@@ -24,8 +29,11 @@ import {
 } from '../../types';
 import { db } from '../../utils/db';
 import BarcodeScannerModal from '../BarcodeScannerModal';
+import WmsReceptionPanel from './WmsReceptionPanel';
 import { OfflineReceiptPayload, useOfflineSync } from '../../hooks/useOfflineSync';
 import { buildReceptionIdempotencyKey, receptionDocumentKey } from '../../utils/receptionIdempotency';
+import { resolveWmsReceptionConfig } from '../../services/wms/wmsContract';
+import { isWmsBridgeEnabled } from '../../services/wms/wmsClient';
 
 type DocumentFilter = 'PURCHASE_ORDER' | 'TRANSFER_IN';
 
@@ -70,6 +78,8 @@ interface MobileReceptionProps {
   config: BusinessConfig;
   currentUser?: User | null;
   terminalId?: string;
+  /** Pide al ERP/maestro las OC y traspasos pendientes de esta caja. */
+  onSyncNow?: () => Promise<{ purchaseOrders: number; transfers: number }>;
   onProcessed?: () => Promise<void> | void;
   onCancel: () => void;
 }
@@ -90,6 +100,7 @@ const MobileReception: React.FC<MobileReceptionProps> = ({
   config,
   currentUser,
   terminalId,
+  onSyncNow,
   onProcessed,
   onCancel
 }) => {
@@ -100,6 +111,15 @@ const MobileReception: React.FC<MobileReceptionProps> = ({
   const [showCameraScanner, setShowCameraScanner] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [inboxTab, setInboxTab] = useState<'PENDING' | 'CONFLICTS'>('PENDING');
+  // Fase 0: sincronización visible + alcance por almacén + diagnóstico.
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
+  const [syncSummary, setSyncSummary] = useState<{ purchaseOrders: number; transfers: number } | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [onlyMyWarehouse, setOnlyMyWarehouse] = useState(true);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [showWmsFlow, setShowWmsFlow] = useState(false);
+  const autoSyncDoneRef = useRef(false);
   const [variantSheet, setVariantSheet] = useState<{
     code: string;
     options: ReceiptLine[];
@@ -122,6 +142,58 @@ const MobileReception: React.FC<MobileReceptionProps> = ({
       await onProcessed?.();
     }
   });
+
+  /**
+   * Almacén de la caja = `local_id` del ERP (el mismo id que llega en `warehouses`).
+   * `warehouse_id` del ERP es solo trazabilidad y no se usa para el alcance.
+   */
+  const myWarehouseId = useMemo(() => {
+    const terminal = (config?.terminals || []).find((entry) => entry.id === terminalId);
+    const fromTerminal = terminal?.config?.inventoryScope?.defaultSalesWarehouseId;
+    return String(fromTerminal || config?.inventoryScope?.defaultSalesWarehouseId || '').trim() || null;
+  }, [config?.inventoryScope?.defaultSalesWarehouseId, config?.terminals, terminalId]);
+
+  const myWarehouseName = useMemo(() => {
+    if (!myWarehouseId) return null;
+    return (warehouses || []).find((warehouse) => warehouse.id === myWarehouseId)?.name || myWarehouseId;
+  }, [myWarehouseId, warehouses]);
+
+  // Puente WMS y configuración de recepción de esta terminal (por ahora, solo
+  // informativo: los endpoints del ERP todavía no existen).
+  const wmsBridgeEnabled = useMemo(() => isWmsBridgeEnabled(), []);
+  const wmsReceptionConfig = useMemo(() => {
+    const terminal = (config?.terminals || []).find((entry) => entry.id === terminalId);
+    return resolveWmsReceptionConfig(terminal?.config || config);
+  }, [config, terminalId]);
+
+  const refreshFromErp = useCallback(async (options: { silent?: boolean } = {}) => {
+    if (!onSyncNow || isRefreshing) return;
+    setIsRefreshing(true);
+    setSyncError(null);
+    try {
+      const result = await onSyncNow();
+      setSyncSummary({
+        purchaseOrders: Number(result?.purchaseOrders || 0),
+        transfers: Number(result?.transfers || 0),
+      });
+      setLastSyncedAt(new Date());
+    } catch (error: any) {
+      setSyncError(error?.message || 'No se pudo sincronizar con el ERP.');
+      if (!options.silent) {
+        console.warn('[MobileReception] sync falló:', error);
+      }
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [isRefreshing, onSyncNow]);
+
+  // Al entrar a Recepción se pide una actualización: la pantalla no debe mostrar
+  // una copia local vieja como si fuera el estado del ERP.
+  useEffect(() => {
+    if (autoSyncDoneRef.current || !onSyncNow) return;
+    autoSyncDoneRef.current = true;
+    void refreshFromErp({ silent: true });
+  }, [onSyncNow, refreshFromErp]);
 
   const quickActionPrimary = 'min-h-[54px] rounded-2xl bg-blue-600 px-5 text-white font-black text-sm active:scale-[0.98] shadow-md';
   const quickActionSecondary = 'min-h-[54px] rounded-2xl bg-white border-2 border-gray-200 px-5 text-gray-700 font-black text-sm active:scale-[0.98]';
@@ -256,9 +328,20 @@ const MobileReception: React.FC<MobileReceptionProps> = ({
     };
   }, [blockedDocumentKeys, buildPurchaseOrderDocument, buildTransferDocument, purchaseOrders, transfers]);
 
+  /**
+   * Alcance por almacén: la PDA solo debe recibir documentos de SU almacén.
+   * Si el maestro no tiene almacén configurado no se filtra (no se esconde todo).
+   */
+  const scopedDocuments = useMemo(() => {
+    const docs = pendingDocuments[filter] || [];
+    if (!onlyMyWarehouse || !myWarehouseId) return { docs, hidden: 0 };
+    const mine = docs.filter((doc) => doc.warehouseId === myWarehouseId);
+    return { docs: mine, hidden: docs.length - mine.length };
+  }, [filter, myWarehouseId, onlyMyWarehouse, pendingDocuments]);
+
   const filteredDocuments = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    const docs = pendingDocuments[filter];
+    const docs = scopedDocuments.docs;
 
     if (!needle) return docs;
 
@@ -268,7 +351,7 @@ const MobileReception: React.FC<MobileReceptionProps> = ({
         doc.originName.toLowerCase().includes(needle)
       );
     });
-  }, [filter, pendingDocuments, search]);
+  }, [scopedDocuments, search]);
 
   const selectDocument = (doc: ReceiptDocument) => {
     setSelectedDocument(doc);
@@ -496,6 +579,23 @@ const MobileReception: React.FC<MobileReceptionProps> = ({
     return 'border-orange-300 bg-orange-50';
   };
 
+  // Flujo WMS (Fase 2): recepción del ERP por pasos.
+  if (showWmsFlow) {
+    return (
+      <div className="min-h-full space-y-4 px-3 py-3">
+        <WmsReceptionPanel
+          products={products}
+          warehouses={warehouses}
+          config={config}
+          currentUser={currentUser}
+          terminalId={terminalId}
+          onClose={() => setShowWmsFlow(false)}
+          onProcessed={onProcessed}
+        />
+      </div>
+    );
+  }
+
   if (!selectedDocument) {
     return (
       <div className="min-h-full space-y-4">
@@ -538,7 +638,34 @@ const MobileReception: React.FC<MobileReceptionProps> = ({
         </div>
 
         <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 space-y-3">
-          <h1 className="text-xl font-black text-gray-900">Recepción de Mercancía</h1>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="text-xl font-black text-gray-900">Recepción de Mercancía</h1>
+              <p className="mt-1 text-[10px] font-black uppercase tracking-wide text-gray-400">
+                {lastSyncedAt
+                  ? `ERP · actualizado ${lastSyncedAt.toLocaleTimeString('es-DO', { hour: '2-digit', minute: '2-digit' })}`
+                  : 'Sin sincronizar con el ERP'}
+                {syncSummary ? ` · ${syncSummary.purchaseOrders} OC · ${syncSummary.transfers} traspasos` : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshFromErp()}
+              disabled={!onSyncNow || isRefreshing}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gray-900 px-3 py-2 text-[10px] font-black uppercase tracking-wide text-white disabled:opacity-40"
+              title="Pedir al ERP las recepciones y documentos pendientes"
+            >
+              <RefreshCw size={14} className={isRefreshing ? 'animate-spin' : ''} />
+              {isRefreshing ? 'Sincronizando' : 'Actualizar'}
+            </button>
+          </div>
+
+          {syncError && (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-[11px] font-bold text-amber-800">
+              <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+              <span>{syncError}</span>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -554,6 +681,69 @@ const MobileReception: React.FC<MobileReceptionProps> = ({
               Traspasos Entrantes
             </button>
           </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setOnlyMyWarehouse((value) => !value)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[10px] font-black uppercase tracking-wide ${
+                onlyMyWarehouse
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : 'border-gray-200 bg-white text-gray-500'
+              }`}
+              title="Limitar a los documentos del almacén de esta caja"
+            >
+              <WarehouseIcon size={13} />
+              {onlyMyWarehouse ? (myWarehouseName || 'Solo mi almacén') : 'Todos los almacenes'}
+            </button>
+            <span className="text-[10px] font-black uppercase tracking-wide text-gray-400">
+              {filteredDocuments.length} documento{filteredDocuments.length === 1 ? '' : 's'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowDiagnostics((value) => !value)}
+              className="ml-auto inline-flex items-center gap-1 rounded-lg bg-gray-100 px-2 py-1.5 text-[10px] font-black uppercase tracking-wide text-gray-500"
+            >
+              Diagnóstico
+              <ChevronDown size={13} className={showDiagnostics ? 'rotate-180' : ''} />
+            </button>
+          </div>
+
+          {showDiagnostics && (
+            <div className="space-y-1 rounded-xl border border-gray-200 bg-gray-50 p-3 text-[11px] font-bold text-gray-600">
+              <div className="flex justify-between gap-3"><span>Caja</span><span className="text-gray-900">{terminalId || '—'}</span></div>
+              <div className="flex justify-between gap-3"><span>Almacén (local_id)</span><span className="text-gray-900">{myWarehouseName || myWarehouseId || 'sin configurar'}</span></div>
+              <div className="flex justify-between gap-3"><span>Última sincronización</span><span className="text-gray-900">{lastSyncedAt ? lastSyncedAt.toLocaleString('es-DO') : 'nunca'}</span></div>
+              <div className="flex justify-between gap-3"><span>OC / traspasos del ERP</span><span className="text-gray-900">{syncSummary ? `${syncSummary.purchaseOrders} / ${syncSummary.transfers}` : '—'}</span></div>
+              <div className="flex justify-between gap-3"><span>Ocultos por almacén</span><span className="text-gray-900">{scopedDocuments.hidden}</span></div>
+              <div className="flex justify-between gap-3"><span>Puente WMS (ERP)</span><span className={wmsBridgeEnabled ? 'text-emerald-700' : 'text-amber-700'}>{wmsBridgeEnabled ? 'activo' : 'apagado · el ERP aún no publica'}</span></div>
+              <div className="flex justify-between gap-3"><span>Exigir ubicación</span><span className="text-gray-900">{wmsReceptionConfig.requireLocation ? 'sí' : 'no'}</span></div>
+              <div className="flex justify-between gap-3"><span>Mermas</span><span className="text-gray-900">{wmsReceptionConfig.mermasLocationId ? 'configurado' : 'sin configurar'}</span></div>
+              <p className="mt-2 border-t border-gray-200 pt-2 text-[10.5px] font-semibold leading-snug text-gray-500">
+                Las recepciones WMS del ERP todavía no viajan a la PDA: hoy esta lista solo puede traer
+                órdenes de compra y traspasos. Si está vacía con «0 / 0», el ERP no está publicando
+                documentos para esta caja.
+              </p>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowWmsFlow(true)}
+            className="w-full rounded-2xl border border-teal-200 bg-teal-50 p-3.5 text-left transition-colors active:scale-[0.99]"
+          >
+            <div className="flex items-center gap-3">
+              <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white text-teal-600 shadow-sm">
+                <Package size={20} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[9.5px] font-black uppercase tracking-[0.2em] text-teal-500">WMS del ERP</p>
+                <p className="font-black leading-tight text-teal-900">Recepciones abiertas</p>
+                <p className="text-[10px] font-bold text-teal-700/80">Ubicación, dañados y confirmación por pasos</p>
+              </div>
+              <ChevronRight size={18} className="ml-auto shrink-0 text-teal-500" />
+            </div>
+          </button>
 
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
@@ -583,9 +773,51 @@ const MobileReception: React.FC<MobileReceptionProps> = ({
 
         <div className="space-y-3 pb-24">
           {inboxTab === 'PENDING' && filteredDocuments.length === 0 && (
-            <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-10 text-center">
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-8 text-center">
               <ClipboardList className="mx-auto text-gray-300 mb-3" size={36} />
               <p className="font-black text-gray-500">No hay documentos pendientes</p>
+
+              {/* Fase 0: decir POR QUÉ está vacío, no solo que está vacío. */}
+              {!lastSyncedAt && (
+                <p className="mt-2 text-xs font-bold text-gray-500">
+                  Todavía no se sincronizó con el ERP en esta sesión.
+                </p>
+              )}
+              {lastSyncedAt && scopedDocuments.hidden > 0 && (
+                <p className="mt-2 text-xs font-bold text-amber-700">
+                  Hay {scopedDocuments.hidden} documento(s) de otro almacén.
+                  <button
+                    type="button"
+                    onClick={() => setOnlyMyWarehouse(false)}
+                    className="ml-1 underline decoration-dotted"
+                  >
+                    Ver todos
+                  </button>
+                </p>
+              )}
+              {lastSyncedAt && scopedDocuments.hidden === 0 && syncSummary && (
+                <p className="mt-2 text-xs font-bold text-gray-500">
+                  {filter === 'PURCHASE_ORDER'
+                    ? `El ERP devolvió ${syncSummary.purchaseOrders} orden(es) de compra.`
+                    : `El ERP devolvió ${syncSummary.transfers} traspaso(s).`}
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void refreshFromErp()}
+                disabled={!onSyncNow || isRefreshing}
+                className="mx-auto mt-4 inline-flex items-center gap-1.5 rounded-xl bg-gray-900 px-4 py-2.5 text-[11px] font-black uppercase tracking-wide text-white disabled:opacity-40"
+              >
+                <RefreshCw size={14} className={isRefreshing ? 'animate-spin' : ''} />
+                {isRefreshing ? 'Sincronizando' : 'Buscar en el ERP'}
+              </button>
+
+              <p className="mx-auto mt-4 max-w-[280px] text-[10.5px] font-semibold leading-snug text-gray-400">
+                Las recepciones WMS del ERP todavía no llegan a la PDA; hoy esta lista solo trae
+                órdenes de compra y traspasos.
+              </p>
+
               {blockedDocumentKeys.length > 0 && (
                 <p className="mt-2 text-xs font-bold text-amber-700">
                   {blockedDocumentKeys.length} documento(s) con recepción esperando sincronizar.

@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #EDF2F1; font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif; -webkit-font-smoothing: antialiased; width: 1676px; }
+  .wrap { padding: 22px 26px 30px; }
+  .h1 { font-size: 22px; font-weight: 900; color: #132124; letter-spacing: -.3px; }
+  .sub { margin-top: 6px; font-size: 13px; font-weight: 600; color: #6C7F80; }
+  .cols { display: flex; gap: 22px; align-items: flex-start; margin-top: 20px; }
+  .phone { width: 520px; background: #fff; border-radius: 18px; border: 1px solid #E2E8E7; box-shadow: 0 10px 26px rgba(19,33,36,.09); overflow: hidden; }
+  .ph-head { padding: 12px 16px; border-bottom: 1px solid #EDF2F1; display: flex; align-items: center; justify-content: space-between; }
+  .ph-title { font-size: 13px; font-weight: 900; color: #132124; }
+  .ph-step { font-size: 9px; font-weight: 900; letter-spacing: .14em; text-transform: uppercase; color: #8A9A99; }
+  .ph-body { padding: 14px 16px 18px; }
+  .tag { display: inline-block; font-size: 8.5px; font-weight: 900; letter-spacing: .14em; text-transform: uppercase; color: #9DAEAD; }
+  .line { border: 1px solid #EDF2F1; border-radius: 12px; padding: 10px; margin-bottom: 8px; }
+  .line.dmg { border-color: #F3D9B4; background: #FFFBF4; }
+  .lname { font-size: 12px; font-weight: 900; color: #1B3034; }
+  .lsub { font-size: 9.5px; color: #8A9A99; font-weight: 700; margin-top: 1px; }
+  .stepper { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .stepper .k { font-size: 8.5px; font-weight: 900; letter-spacing: .1em; text-transform: uppercase; color: #9DAEAD; width: 62px; }
+  .stepper .b { width: 28px; height: 28px; border-radius: 8px; border: 1px solid #E1E9E8; background: #fff; display: grid; place-items: center; font-weight: 900; color: #1B3034; }
+  .stepper .v { min-width: 26px; text-align: center; font-size: 14px; font-weight: 900; font-variant-numeric: tabular-nums; color: #132124; }
+  .stepper .v.warn { color: #B45309; }
+  .btn { height: 46px; border-radius: 12px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 11px; font-weight: 900; letter-spacing: .1em; text-transform: uppercase; }
+  .btn.primary { background: #132124; color: #fff; }
+  .btn.ghost { background: #fff; border: 1.5px solid #E2E8E7; color: #445B5A; }
+  .btn.teal { background: #00A7A0; color: #fff; }
+  .loc { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 8px; background: #EFFAF8; border: 1px solid #BFE6E2; color: #00877F; font-size: 10px; font-weight: 900; }
+  .loc.none { background: #FFF7E8; border-color: #F3D9B4; color: #B45309; }
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid #EDF2F1; border-radius: 12px; margin-bottom: 8px; }
+  .toggle .t { font-size: 11.5px; font-weight: 900; color: #132124; }
+  .toggle .s { font-size: 10px; font-weight: 600; color: #8A9A99; margin-top: 2px; line-height: 1.35; }
+  .sw { width: 46px; height: 26px; border-radius: 999px; background: #E2E8E7; position: relative; flex: 0 0 auto; }
+  .sw.on { background: #00A7A0; }
+  .sw i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 999px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+  .sw.on i { left: 23px; }
+  .notice { display: flex; gap: 8px; padding: 10px 12px; border-radius: 12px; font-size: 10.5px; font-weight: 700; line-height: 1.45; }
+  .notice.warn { background: #FFF7E8; border: 1px solid #F3D9B4; color: #8A5A12; }
+  .notice.err { background: #FEF6F5; border: 1px solid #F2DCD8; color: #C0392B; }
+  .notice.ok { background: #F1FBF5; border: 1px solid #CBEBD8; color: #0F7A46; }
+  .cap { margin-top: 10px; font-size: 11.5px; font-weight: 600; color: #5E7473; line-height: 1.5; }
+  .cap b { color: #132124; font-weight: 900; }
+  .row2 { display: flex; gap: 10px; }
+  .row2 > * { flex: 1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="h1">Recepción en la PDA: pasos, ubicación configurable y mermas</div>
+  <div class="sub">Cómo queda con lo que definiste: recepción que nace en el ERP, ubicación opcional/configurable, dañados al almacén de mermas.</div>
+
+  <div class="cols">
+
+    <!-- ============ 1 · CONTEO ============ -->
+    <div class="phone">
+      <div class="ph-head">
+        <div>
+          <div class="ph-step">Recibo · REC-20261117-140000</div>
+          <div class="ph-title">Textiles del Norte · OC-123</div>
+        </div>
+        <span class="loc">🔒 Tuya</span>
+      </div>
+      <div class="ph-body">
+        <span class="tag">Paso 2 de 4 · conteo</span>
+
+        <div class="line">
+          <div class="lname">Blusa manga corta</div>
+          <div class="lsub">BL-M · esperado 10</div>
+          <div class="stepper"><span class="k">Recibido</span><span class="b">−</span><span class="v">10</span><span class="b">＋</span></div>
+        </div>
+
+        <div class="line dmg">
+          <div class="lname">Pantalón cargo</div>
+          <div class="lsub">PC-32 · esperado 8</div>
+          <div class="stepper"><span class="k">Recibido</span><span class="b">−</span><span class="v">7</span><span class="b">＋</span></div>
+          <div class="stepper"><span class="k">Dañado</span><span class="b">−</span><span class="v warn">1</span><span class="b">＋</span></div>
+        </div>
+
+        <div class="line">
+          <div class="lname">Gorra trucker</div>
+          <div class="lsub">GT-U · esperado 6</div>
+          <div class="stepper"><span class="k">Recibido</span><span class="b">−</span><span class="v">6</span><span class="b">＋</span></div>
+        </div>
+
+        <div class="notice warn" style="margin-top:10px;">
+          <span>⚠</span>
+          <span>1 unidad dañada se enviará al <b>almacén de mermas</b> configurado. No se puede vender.</span>
+        </div>
+
+        <div class="row2" style="margin-top:12px;">
+          <div class="btn ghost">Atrás</div>
+          <div class="btn primary">Siguiente</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ 2 · UBICACIÓN ============ -->
+    <div class="phone">
+      <div class="ph-head">
+        <div>
+          <div class="ph-step">Recibo · REC-20261117-140000</div>
+          <div class="ph-title">Paso 3 de 4 · ubicación</div>
+        </div>
+        <span class="loc none">Opcional</span>
+      </div>
+      <div class="ph-body">
+        <div class="toggle">
+          <div>
+            <div class="t">Exigir ubicación al confirmar</div>
+            <div class="s">Apagado (recomendado para esta sucursal): el que recibe no sabe dónde se va a ubicar.</div>
+          </div>
+          <div class="sw"><i></i></div>
+        </div>
+
+        <div class="btn teal" style="margin-bottom:12px;">Ubicar todo en…</div>
+
+        <div class="line">
+          <div class="lname">Blusa manga corta · 10</div>
+          <div style="margin-top:6px;"><span class="loc none">Sin ubicación · queda en muelle</span></div>
+        </div>
+        <div class="line">
+          <div class="lname">Pantalón cargo · 7</div>
+          <div style="margin-top:6px;"><span class="loc">A-01-01-02-B</span></div>
+        </div>
+        <div class="line">
+          <div class="lname">Gorra trucker · 6</div>
+          <div style="margin-top:6px;"><span class="loc none">Sin ubicación · queda en muelle</span></div>
+        </div>
+
+        <div class="notice ok" style="margin-top:10px;">
+          <span>✓</span>
+          <span>Al confirmar, el ERP recibe 9 buenas + <b>1 a mermas</b>. Las líneas sin ubicación quedan pendientes de ubicar en el muelle.</span>
+        </div>
+
+        <div class="row2" style="margin-top:12px;">
+          <div class="btn ghost">Atrás</div>
+          <div class="btn primary">Confirmar</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ 3 · CONFIG + ERRORES ============ -->
+    <div class="phone">
+      <div class="ph-head">
+        <div>
+          <div class="ph-step">Ajustes · Inventario</div>
+          <div class="ph-title">Recepción</div>
+        </div>
+      </div>
+      <div class="ph-body">
+        <div class="toggle">
+          <div>
+            <div class="t">Exigir ubicación al confirmar</div>
+            <div class="s">Si se enciende, no deja confirmar sin estante por línea.</div>
+          </div>
+          <div class="sw"><i></i></div>
+        </div>
+
+        <div class="toggle">
+          <div>
+            <div class="t">Ubicación por defecto</div>
+            <div class="s">A dónde va lo que no se ubica (muelle / staging).</div>
+          </div>
+          <span class="loc">MUELLE-01</span>
+        </div>
+
+        <div class="toggle" style="margin-bottom:12px;">
+          <div>
+            <div class="t">Almacén de mermas</div>
+            <div class="s">Lo define la sucursal o la empresa en el ERP.</div>
+          </div>
+          <span class="loc">MERMAS</span>
+        </div>
+
+        <span class="tag">Estados que tiene que manejar</span>
+
+        <div class="notice err" style="margin-top:8px;">
+          <span>⛔</span>
+          <span><b>No hay recepción creada.</b> El documento lo crea el ERP. Pídeselo a oficina o espera la sincronización.</span>
+        </div>
+        <div class="notice err" style="margin-top:8px;">
+          <span>⛔</span>
+          <span><b>Falta el almacén de mermas.</b> Hay dañados y la sucursal no tiene mermas configurado. Se debe crear en el ERP.</span>
+        </div>
+        <div class="notice warn" style="margin-top:8px;">
+          <span>🔒</span>
+          <span><b>Recepción tomada por otra PDA</b> (Juan P. · hace 4 min). Espera a que venza o toma el control con motivo.</span>
+        </div>
+
+        <div class="cap">La configuración de recepción vive en la <b>terminal</b> (como la tarifa o el almacén): se cambia desde Ajustes, no en medio de un recibo.</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+</body>
+</html>

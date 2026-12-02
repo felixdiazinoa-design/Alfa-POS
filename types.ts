@@ -2267,6 +2267,12 @@ export interface CashMovement {
   userName: string;
   currencyCode?: string; // For multi-currency support, defaults to base currency
   terminalId?: string; // ID of the terminal where the movement was recorded
+  /** Distingue recaudos de reserva de las entradas/salidas generales de caja. */
+  movementKind?: 'GENERAL' | 'RESERVATION_ADVANCE';
+  reservationId?: string;
+  reservationCode?: string;
+  paymentMethodId?: string;
+  reference?: string;
   syncStatus?: SyncStatus;
   syncError?: string;
   source_channel?: 'POS';
@@ -2275,6 +2281,12 @@ export interface CashMovement {
   device_id?: string;
   created_at?: string;
 }
+
+/** Metadatos opcionales al registrar un movimiento de caja desde el POS. */
+export type CashMovementMeta = Pick<
+  CashMovement,
+  'movementKind' | 'reservationId' | 'reservationCode' | 'paymentMethodId' | 'reference'
+>;
 
 export interface Supplier {
   id: string;
@@ -2412,7 +2424,31 @@ export interface PaymentFractionPlan {
   parts: PaymentFractionPart[];
 }
 
-export type ReservationStatus = 'ACTIVE' | 'INVOICED' | 'EXPIRED' | 'CANCELLED';
+export type ReservationStatus = 'ACTIVE' | 'PENDING_DEPOSIT' | 'INVOICED' | 'EXPIRED' | 'CANCELLED';
+
+/**
+ * Anticipo cobrado en caja para una reserva.
+ *
+ * No es una venta: es un pasivo (anticipo de clientes) que se aplica como
+ * forma de pago cuando la reserva se factura. Cada registro guarda el método
+ * real con el que entró el dinero y el movimiento de caja que lo respalda.
+ */
+export interface ReservationAdvancePayment {
+  id: string;
+  method: PaymentMethod;
+  methodId?: string;
+  methodLabel?: string;
+  amount: number;
+  currencyCode?: string;
+  /** Referencia / autorización de tarjeta o transferencia. */
+  reference?: string;
+  timestamp: string;
+  terminalId?: string;
+  userId?: string;
+  userName?: string;
+  /** Movimiento de caja (IN) que respalda el efectivo recibido. */
+  cashMovementId?: string;
+}
 
 export interface Reservation {
   id: string;
@@ -2421,7 +2457,10 @@ export interface Reservation {
   customerId: string;
   customerName: string;
   total: number;
+  /** Total anticipado. Se mantiene por compatibilidad: es la suma de advancePayments. */
   balancePaid: number;
+  /** Detalle de anticipos por método de pago. */
+  advancePayments?: ReservationAdvancePayment[];
   expiryDate: string;
   status: ReservationStatus;
   items: CartItem[];
