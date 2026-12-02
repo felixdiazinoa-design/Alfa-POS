@@ -29,6 +29,7 @@ import {
   Customer,
   Product,
   CashMovement,
+  CashMovementMeta,
   PurchaseOrder,
   Supplier,
   PurchaseOrderItem,
@@ -9781,7 +9782,12 @@ const AppContent: React.FC = () => {
     }
   };
 
-  const handleRegisterMovement = async (type: 'IN' | 'OUT', amount: number, reason: string) => {
+  const handleRegisterMovement = async (
+    type: 'IN' | 'OUT',
+    amount: number,
+    reason: string,
+    meta?: CashMovementMeta,
+  ) => {
     const terminalId = getCurrentTerminal()?.id || 'T1';
     const baseCurrencyCode = (config.currencies || []).find(c => c.isBase)?.code || (config.currencies || [])[0]?.code || 'DOP';
     const normalizedAmount = Number(amount || 0);
@@ -9823,6 +9829,13 @@ const AppContent: React.FC = () => {
       terminalId,
       source_terminal_id: terminalId,
       currencyCode: baseCurrencyCode,
+      ...(meta ? {
+        movementKind: meta.movementKind || 'GENERAL',
+        reservationId: meta.reservationId,
+        reservationCode: meta.reservationCode,
+        paymentMethodId: meta.paymentMethodId,
+        reference: meta.reference,
+      } : {}),
       syncStatus: 'PENDING' as const
     };
     const updated = [...cashMovements, move];

@@ -23,8 +23,8 @@ import {
    BusinessConfig, User as UserType, RoleDefinition,
    DeviceRole, DeviceFormFactor, DeviceOrientation,
    Customer, Product, CartItem, Transaction, ParkedTicket, Warehouse, NCFType, FiscalDocumentCode,
-   PaymentEntry, Table, Reservation, ZReport, Room, Permission, ProductPrice, RedeemedCouponRef, ProductVariant,
-   OrderServiceType, CashMovement, LoyaltyRedemption
+   PaymentEntry, Table, Reservation, ReservationAdvancePayment, ZReport, Room, Permission, ProductPrice, RedeemedCouponRef, ProductVariant,
+   OrderServiceType, CashMovement, CashMovementMeta, LoyaltyRedemption
 } from '../types';
 import { hasProductPromotion } from '../utils/promotionEngine';
 import { getDefaultFiscalProvider, getEffectiveFiscalComplianceConfig, getFiscalReserveAlert, isTerminalFiscalReceiptRequired, mapElectronicFiscalCodeToLegacy, resolveCreditNoteFiscalCode, resolveSaleFiscalCode } from '../utils/fiscal/fiscalHelpers';
@@ -93,6 +93,19 @@ import VirtualKeyboard from './VirtualKeyboard';
 import NumericKeypad from './NumericKeypad';
 import SafetyGateModal from './SafetyGateModal';
 import { printReservation } from '../utils/printer';
+import ReservationAdvanceModal from './ReservationAdvanceModal';
+import {
+   buildReservationAdvanceBreakdown,
+   buildReservationAdvancePaymentEntries,
+   buildReservationAdvanceRecord,
+   computeMinimumAdvance,
+   reservationNeedsMoreAdvance,
+   resolveReservationAdvances,
+   resolveReservationCollected,
+   sumReservationAdvances,
+   validateReservationAdvance,
+   type ReservationAdvanceDraft,
+} from '../utils/reservationAdvance';
 import MobileCartButton from './MobileCartButton';
 import {
    beginPosInteraction,
@@ -218,7 +231,7 @@ export interface POSInterfaceProps {
    onOpenCustomers: () => void;
    onOpenHistory: () => void;
    onOpenFinance: (initialCashMovementType?: 'IN' | 'OUT' | 'X_REPORT') => void;
-   onRegisterCashMovement?: (type: 'IN' | 'OUT', amount: number, reason: string) => CashMovement | void | Promise<CashMovement | void>;
+   onRegisterCashMovement?: (type: 'IN' | 'OUT', amount: number, reason: string, meta?: CashMovementMeta) => CashMovement | void | Promise<CashMovement | void>;
    onOpenZReport?: () => void;
    onOpenInventoryTracking: (productId?: string) => void;
    onOpenAudit?: () => void;
@@ -2595,7 +2608,9 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    const [isPrintingReservationReceipt, setIsPrintingReservationReceipt] = useState(false);
    const [showRecoverReservationModal, setShowRecoverReservationModal] = useState(false);
    const [reservationCustomerId, setReservationCustomerId] = useState<string>('');
-   const [reservationAdvanceInput, setReservationAdvanceInput] = useState<string>('0');
+   const [showReservationAdvanceModal, setShowReservationAdvanceModal] = useState(false);
+   const [reservationAdvanceTarget, setReservationAdvanceTarget] = useState<Reservation | null>(null);
+   const [isSavingReservationAdvance, setIsSavingReservationAdvance] = useState(false);
    const [reservationDeliveryDate, setReservationDeliveryDate] = useState<string>('');
    const [reservationSearchTerm, setReservationSearchTerm] = useState<string>('');
    const [reservationCustomerFilterId, setReservationCustomerFilterId] = useState<string | null>(null);
@@ -4618,8 +4633,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    }, [config, isTaxIncluded, activeTerminalConfig, baseCurrency.symbol, isSelectedCustomerTaxExempt, appliedServiceTaxPolicy.taxIds]);
    const reservationAdvanceApplied = activeRecoveredReservation
       ? (isRecoveredUberOrder
-         ? Math.min(activeRecoveredReservation.prepaidPayment?.amount || activeRecoveredReservation.balancePaid || 0, cartTotal)
-         : Math.min(activeRecoveredReservation.balancePaid || 0, cartTotal))
+         ? Math.min(activeRecoveredReservation.prepaidPayment?.amount || resolveReservationCollected(activeRecoveredReservation), cartTotal)
+         : Math.min(resolveReservationCollected(activeRecoveredReservation), cartTotal))
       : 0;
    const reservationBalanceDue = isRecoveredUberOrder
       ? 0
@@ -4811,7 +4826,66 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       selectedCustomer?.name,
    ]);
 
-   const handleCreateReservation = async () => {
+   /**
+    * Registra en caja el efectivo de cada anticipo.
+    *
+    * El dinero se recibe antes de guardar la reserva: si el movimiento de caja
+    * falla, no se crea la reserva con un abono "fantasma". Los métodos que no
+    * son efectivo no tocan la caja y quedan respaldados por su referencia.
+    */
+   const registerReservationAdvanceMovements = useCallback(async (
+      rows: ReservationAdvanceDraft[],
+      context: { reservationId: string; reservationCode: string },
+   ): Promise<ReservationAdvancePayment[]> => {
+      const records: ReservationAdvancePayment[] = [];
+      for (const row of rows) {
+         const record = buildReservationAdvanceRecord(row, {
+            terminalId,
+            userId: currentUser.id,
+            userName: currentUser.name,
+            currencyCode: baseCurrency.code,
+         }, String(records.length + 1));
+
+         if (row.method === 'CASH' && record.amount > 0) {
+            if (!onRegisterCashMovement) {
+               throw new Error('No hay permiso para registrar ingresos de caja. Cobra el anticipo con otro método o solicita autorización.');
+            }
+            const movement = await onRegisterCashMovement(
+               'IN',
+               record.amount,
+               `Anticipo reserva ${context.reservationCode}`,
+               {
+                  movementKind: 'RESERVATION_ADVANCE',
+                  reservationId: context.reservationId,
+                  reservationCode: context.reservationCode,
+                  paymentMethodId: record.methodId,
+                  reference: record.reference,
+               },
+            );
+            if (!movement) {
+               throw new Error('No se pudo registrar el anticipo en caja. Verifica que el turno esté abierto y tus permisos.');
+            }
+            record.cashMovementId = movement.id;
+            if (activeTerminalConfig?.workflow?.session?.autoPrintCashMovementReceipt) {
+               void printCashMovementReceipt(movement, config);
+            }
+         }
+
+         records.push(record);
+      }
+      return records;
+   }, [
+      activeTerminalConfig?.workflow?.session?.autoPrintCashMovementReceipt,
+      baseCurrency.code,
+      config,
+      currentUser.id,
+      currentUser.name,
+      onRegisterCashMovement,
+      terminalId,
+   ]);
+
+   /** Valida el ticket y abre el paso de cobro del anticipo. */
+   const handleReservationSubmit = () => {
       if (cart.length === 0) {
          alert('No hay artículos en el ticket para reservar.');
          return;
@@ -4828,18 +4902,46 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          return;
       }
 
-      const advance = Math.max(0, parseFloat(reservationAdvanceInput || '0') || 0);
-      const minAdvance = reservationPolicy.requireAdvance
-         ? (cartTotal * (Math.max(0, reservationPolicy.minimumAdvancePercent || 0) / 100))
-         : 0;
-
-      if (reservationPolicy.requireAdvance && advance < minAdvance) {
-         alert(`Anticipo insuficiente. Mínimo requerido: ${baseCurrency.symbol}${minAdvance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${reservationPolicy.minimumAdvancePercent}%).`);
+      // Al editar no se vuelve a cobrar: los anticipos ya registrados se conservan.
+      if (isEditingRecoveredReservation) {
+         void handleCreateReservation([]);
          return;
       }
 
-      if (advance > cartTotal) {
-         alert('El abono no puede exceder el total de la reserva.');
+      setReservationAdvanceTarget(null);
+      setShowReservationAdvanceModal(true);
+   };
+
+   const handleCreateReservation = async (advanceRows: ReservationAdvanceDraft[] = []) => {
+      if (cart.length === 0) {
+         alert('No hay artículos en el ticket para reservar.');
+         return;
+      }
+
+      const customer = customers.find(c => c.id === reservationCustomerId) || selectedCustomer;
+      if (!customer) {
+         alert(`Debe seleccionar un cliente para ${isEditingRecoveredReservation ? 'actualizar' : 'crear'} la reserva.`);
+         return;
+      }
+
+      if (!reservationDeliveryDate) {
+         alert('Debe indicar la fecha de entrega de la reserva.');
+         return;
+      }
+
+      const alreadyCollected = editableRecoveredReservation
+         ? resolveReservationCollected(editableRecoveredReservation)
+         : 0;
+
+      const advanceError = validateReservationAdvance({
+         payments: advanceRows,
+         total: cartTotal,
+         policy: reservationPolicy,
+         alreadyCollected,
+         currencySymbol: baseCurrency.symbol,
+      });
+      if (advanceError) {
+         alert(advanceError);
          return;
       }
 
@@ -4858,46 +4960,133 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          return;
       }
 
-      const reservation: Reservation = {
-         id: reservationId,
-         code: reservationCode,
-         qrPayload,
-         customerId: customer.id,
-         customerName: customer.name,
-         total: cartTotal,
-         balancePaid: advance,
-         expiryDate: editableRecoveredReservation?.expiryDate || expiryDate.toISOString(),
-         status: 'ACTIVE',
-         items: reservationItems,
-         warehouseId,
-         deliveryDate: reservationDeliveryDate ? new Date(`${reservationDeliveryDate}T00:00:00`).toISOString() : undefined,
-         terminalId,
-         createdById: editableRecoveredReservation?.createdById || currentUser.id,
-         createdByName: editableRecoveredReservation?.createdByName || currentUser.name,
-         createdAt: editableRecoveredReservation?.createdAt || now.toISOString(),
-         updatedAt: now.toISOString()
-      };
+      setIsSavingReservationAdvance(true);
+      try {
+         const newAdvances = await registerReservationAdvanceMovements(advanceRows, {
+            reservationId,
+            reservationCode,
+         });
+         const advancePayments = [
+            ...(editableRecoveredReservation ? resolveReservationAdvances(editableRecoveredReservation) : []),
+            ...newAdvances,
+         ];
+         const collected = sumReservationAdvances(advancePayments);
 
-      await db.saveDocument('reservations', reservation);
-      if (editableRecoveredReservation) {
-         const previousWarehouseId = editableRecoveredReservation.warehouseId || defaultSalesWarehouseId || 'wh_central';
-         await transferStockToCommitted(editableRecoveredReservation.items || [], previousWarehouseId, products, 'RELEASE');
-         await transferStockToCommitted(reservation.items, warehouseId, products, 'COMMIT');
-      } else {
-         await transferStockToCommitted(reservation.items, warehouseId, products, 'COMMIT');
+         const reservation: Reservation = {
+            id: reservationId,
+            code: reservationCode,
+            qrPayload,
+            customerId: customer.id,
+            customerName: customer.name,
+            total: cartTotal,
+            balancePaid: collected,
+            advancePayments,
+            expiryDate: editableRecoveredReservation?.expiryDate || expiryDate.toISOString(),
+            status: 'ACTIVE',
+            items: reservationItems,
+            warehouseId,
+            deliveryDate: reservationDeliveryDate ? new Date(`${reservationDeliveryDate}T00:00:00`).toISOString() : undefined,
+            terminalId,
+            createdById: editableRecoveredReservation?.createdById || currentUser.id,
+            createdByName: editableRecoveredReservation?.createdByName || currentUser.name,
+            createdAt: editableRecoveredReservation?.createdAt || now.toISOString(),
+            updatedAt: now.toISOString()
+         };
+
+         await db.saveDocument('reservations', reservation);
+         if (editableRecoveredReservation) {
+            const previousWarehouseId = editableRecoveredReservation.warehouseId || defaultSalesWarehouseId || 'wh_central';
+            await transferStockToCommitted(editableRecoveredReservation.items || [], previousWarehouseId, products, 'RELEASE');
+            await transferStockToCommitted(reservation.items, warehouseId, products, 'COMMIT');
+         } else {
+            await transferStockToCommitted(reservation.items, warehouseId, products, 'COMMIT');
+         }
+         await reloadReservations();
+
+         setShowReservationModal(false);
+         setShowReservationAdvanceModal(false);
+         setShowReservationReceipt(reservation);
+         setReservationDeliveryDate('');
+         setReservationCustomerId('');
+         recordCheckoutDiagnostic('CART_CLEAR_REQUEST', { items: cart, tableId: activeTable?.id, orderId: activeTable?.currentOrderId, reason: 'POS_CLEAR_03' });
+         onUpdateCart([]);
+         onSelectCustomer(null);
+         setActiveRecoveredReservation(null);
+         setSuccessToast(`Reserva ${reservation.code} ${isEditingRecoveredReservation ? 'actualizada' : 'creada'}`);
+      } catch (error: any) {
+         console.error('[RESERVATION_ADVANCE] No se pudo guardar la reserva:', error);
+         alert(error?.message || 'No se pudo guardar la reserva con su anticipo.');
+      } finally {
+         setIsSavingReservationAdvance(false);
       }
-      await reloadReservations();
+   };
 
-      setShowReservationModal(false);
-      setShowReservationReceipt(reservation);
-      setReservationAdvanceInput('0');
-      setReservationDeliveryDate('');
-      setReservationCustomerId('');
-      recordCheckoutDiagnostic('CART_CLEAR_REQUEST', { items: cart, tableId: activeTable?.id, orderId: activeTable?.currentOrderId, reason: 'POS_CLEAR_03' });
-      onUpdateCart([]);
-      onSelectCustomer(null);
-      setActiveRecoveredReservation(null);
-      setSuccessToast(`Reserva ${reservation.code} ${isEditingRecoveredReservation ? 'actualizada' : 'creada'}`);
+   /** Abre el cobro de un abono adicional para una reserva ya creada. */
+   const handleOpenReservationAdvance = useCallback((reservation: Reservation) => {
+      if (reservation.status !== 'ACTIVE' && reservation.status !== 'PENDING_DEPOSIT') {
+         setErrorToast('Solo se pueden abonar reservas activas.');
+         setTimeout(() => setErrorToast(null), 3000);
+         return;
+      }
+      setReservationAdvanceTarget(reservation);
+      setShowReservationAdvanceModal(true);
+   }, [setErrorToast]);
+
+   /** Suma un abono a una reserva existente sin tocar el ticket en curso. */
+   const handleAddReservationAdvance = async (reservation: Reservation, rows: ReservationAdvanceDraft[]) => {
+      const collected = resolveReservationCollected(reservation);
+      const error = validateReservationAdvance({
+         payments: rows,
+         total: reservation.total,
+         policy: reservationPolicy,
+         alreadyCollected: collected,
+         currencySymbol: baseCurrency.symbol,
+      });
+      if (error) {
+         alert(error);
+         return;
+      }
+      if (rows.length === 0) {
+         setShowReservationAdvanceModal(false);
+         setReservationAdvanceTarget(null);
+         return;
+      }
+
+      setIsSavingReservationAdvance(true);
+      try {
+         const newAdvances = await registerReservationAdvanceMovements(rows, {
+            reservationId: reservation.id,
+            reservationCode: reservation.code,
+         });
+         const advancePayments = [...resolveReservationAdvances(reservation), ...newAdvances];
+         const updated: Reservation = {
+            ...reservation,
+            advancePayments,
+            balancePaid: sumReservationAdvances(advancePayments),
+            updatedAt: new Date().toISOString(),
+         };
+         await db.saveDocument('reservations', updated);
+         await reloadReservations();
+         if (activeRecoveredReservation?.id === updated.id) {
+            setActiveRecoveredReservation(updated);
+         }
+         setShowReservationAdvanceModal(false);
+         setReservationAdvanceTarget(null);
+         setSuccessToast(`Abono registrado en la reserva ${reservation.code}`);
+      } catch (error: any) {
+         console.error('[RESERVATION_ADVANCE] No se pudo registrar el abono:', error);
+         alert(error?.message || 'No se pudo registrar el abono de la reserva.');
+      } finally {
+         setIsSavingReservationAdvance(false);
+      }
+   };
+
+   const handleReservationAdvanceConfirm = async (rows: ReservationAdvanceDraft[]) => {
+      if (reservationAdvanceTarget) {
+         await handleAddReservationAdvance(reservationAdvanceTarget, rows);
+         return;
+      }
+      await handleCreateReservation(rows);
    };
 
    const pointsEarned = useMemo(() => calculatePointsEarned(processedCart, config), [processedCart, config]);
@@ -5527,15 +5716,15 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             finalNcfType = fiscalStatus.type;
          }
 
-         const reservationAdvance = activeRecoveredReservation && !uberRecoveredOrder
-            ? Math.min(activeRecoveredReservation.balancePaid || 0, cartTotal)
-            : 0;
-         const reservationAdvancePayment: PaymentEntry = {
-            id: `ADV-${Date.now()}`,
-            method: 'ADVANCE',
-            amount: reservationAdvance,
-            timestamp: new Date()
-         };
+         // Anticipos de la reserva como forma de pago. Se conserva el método real
+         // en la etiqueta, pero el método contable es ADVANCE: el efectivo ya se
+         // contó en el turno donde se cobró y no debe volver al arqueo actual.
+         const reservationAdvancePayments = activeRecoveredReservation && !uberRecoveredOrder
+            ? buildReservationAdvancePaymentEntries(activeRecoveredReservation, cartTotal)
+            : [];
+         const reservationAdvance = Math.round(
+            reservationAdvancePayments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0) * 100,
+         ) / 100;
          // Canje EGO Club como forma de pago no monetaria, con su propia línea y motivo,
          // para que el cierre de caja cuadre contra el total del ticket.
          const redemptionPayment: PaymentEntry[] = loyaltyRedemptionApplied > 0 && loyaltyRedemption
@@ -5550,7 +5739,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             : [];
          const paymentsForTransaction = [
             ...payments,
-            ...(reservationAdvance > 0 ? [reservationAdvancePayment] : []),
+            ...reservationAdvancePayments,
             ...redemptionPayment,
          ];
          const creditAmount = sumCreditPaymentsBase(paymentsForTransaction);
@@ -6762,11 +6951,9 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       const today = new Date().toISOString().slice(0, 10);
       if (editableRecoveredReservation) {
          setReservationCustomerId(editableRecoveredReservation.customerId || selectedCustomer?.id || '');
-         setReservationAdvanceInput(String(editableRecoveredReservation.balancePaid || 0));
          setReservationDeliveryDate(formatDateForInput(editableRecoveredReservation.deliveryDate) || today);
       } else {
          setReservationCustomerId(selectedCustomer?.id || '');
-         setReservationAdvanceInput('0');
          setReservationDeliveryDate(today);
       }
       setShowReservationModal(true);
@@ -9839,15 +10026,13 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                            <div>
-                              <label className="block text-[11px] font-black text-gray-500 uppercase tracking-widest mb-2">Monto de Abono</label>
-                              <input
-                                 type="number"
-                                 min={0}
-                                 step="0.01"
-                                 value={reservationAdvanceInput}
-                                 onChange={(e) => setReservationAdvanceInput(e.target.value)}
-                                 className="w-full p-3 rounded-xl border border-gray-200 font-bold text-sm outline-none focus:ring-2 focus:ring-amber-100"
-                              />
+                              <label className="block text-[11px] font-black text-gray-500 uppercase tracking-widest mb-2">Anticipo</label>
+                              <div className="w-full p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-sm font-bold text-emerald-800 flex items-center gap-2">
+                                 <Wallet size={16} className="shrink-0" />
+                                 {isEditingRecoveredReservation
+                                    ? `${baseCurrency.symbol}${resolveReservationCollected(editableRecoveredReservation).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} cobrado`
+                                    : 'Se cobra antes de guardar'}
+                              </div>
                            </div>
                            <div>
                               <label className="block text-[11px] font-black text-gray-500 uppercase tracking-widest mb-2">Fecha de Entrega</label>
@@ -9863,7 +10048,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                         <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs">
                            Vigencia: {reservationPolicy.validityDays} día(s)
                            {reservationPolicy.requireAdvance && (
-                              <span> • Anticipo mínimo: {reservationPolicy.minimumAdvancePercent}%</span>
+                              <span> • Anticipo mínimo: {reservationPolicy.minimumAdvancePercent}% ({baseCurrency.symbol}{computeMinimumAdvance(cartTotal, reservationPolicy).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})</span>
                            )}
                         </div>
 
@@ -9873,8 +10058,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                               <span>{baseCurrency.symbol}{cartTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                            </div>
                            <div className="flex justify-between text-gray-500 mt-1">
-                              <span>Saldo estimado</span>
-                              <span>{baseCurrency.symbol}{Math.max(0, cartTotal - (parseFloat(reservationAdvanceInput || '0') || 0)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                              <span>Saldo a cobrar al entregar</span>
+                              <span>{baseCurrency.symbol}{Math.max(0, cartTotal - (isEditingRecoveredReservation ? resolveReservationCollected(editableRecoveredReservation) : 0)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                            </div>
                         </div>
                      </div>
@@ -9882,12 +10067,36 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                         <button onClick={() => setShowReservationModal(false)} className="px-4 py-2 rounded-xl border border-gray-200 text-gray-600 font-bold hover:bg-gray-50">
                            Cancelar
                         </button>
-                        <button onClick={handleCreateReservation} className="px-5 py-2.5 rounded-xl bg-amber-600 text-white font-black hover:bg-amber-700 transition-all">
-                           {isEditingRecoveredReservation ? 'Actualizar Reserva' : 'Guardar Reserva'}
+                        <button onClick={handleReservationSubmit} className="px-5 py-2.5 rounded-xl bg-amber-600 text-white font-black hover:bg-amber-700 transition-all">
+                           {isEditingRecoveredReservation ? 'Actualizar Reserva' : 'Continuar al cobro'}
                         </button>
                      </div>
                   </div>
                </div>
+            )
+         }
+
+         {
+            showReservationAdvanceModal && (
+               <ReservationAdvanceModal
+                  total={reservationAdvanceTarget ? reservationAdvanceTarget.total : cartTotal}
+                  alreadyCollected={reservationAdvanceTarget ? resolveReservationCollected(reservationAdvanceTarget) : 0}
+                  policy={reservationPolicy}
+                  currencySymbol={baseCurrency.symbol}
+                  config={config}
+                  canRegisterCash={canRegisterCashMovement}
+                  isSaving={isSavingReservationAdvance}
+                  mode={reservationAdvanceTarget ? 'ADD' : 'CREATE'}
+                  reservationCode={reservationAdvanceTarget?.code}
+                  onClose={() => {
+                     if (isSavingReservationAdvance) return;
+                     setShowReservationAdvanceModal(false);
+                     setReservationAdvanceTarget(null);
+                     // Al cancelar el cobro se vuelve al paso de la reserva: el ticket no se pierde.
+                     if (!reservationAdvanceTarget) setShowReservationModal(true);
+                  }}
+                  onConfirm={handleReservationAdvanceConfirm}
+               />
             )
          }
 
@@ -10021,26 +10230,57 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                               }
 
                               const reservation = entry.reservation;
+                              const reservationAdvances = resolveReservationAdvances(reservation);
+                              const advanceBreakdown = buildReservationAdvanceBreakdown(reservationAdvances);
+                              const needsMoreAdvance = reservationNeedsMoreAdvance(reservation, reservationPolicy);
                               return (
-                                 <button
+                                 <div
                                     key={reservation.id}
-                                    onClick={() => handleRecoverReservation(reservation)}
-                                    className="w-full text-left p-4 rounded-xl border border-gray-100 hover:border-teal-300 hover:bg-teal-50 transition-all"
+                                    className={`rounded-xl border transition-all ${needsMoreAdvance ? 'border-amber-200 bg-amber-50/40' : 'border-gray-100'} hover:border-teal-300`}
                                  >
-                                    <div className="flex justify-between items-start gap-2">
-                                       <div>
-                                          <p className="font-black text-gray-800">{reservation.customerName}</p>
-                                          <p className="text-[11px] font-bold text-gray-500 mt-0.5">{reservation.code}</p>
+                                    <button
+                                       onClick={() => handleRecoverReservation(reservation)}
+                                       className="w-full text-left p-4 rounded-t-xl hover:bg-teal-50 transition-all"
+                                    >
+                                       <div className="flex justify-between items-start gap-2">
+                                          <div>
+                                             <p className="font-black text-gray-800">{reservation.customerName}</p>
+                                             <p className="text-[11px] font-bold text-gray-500 mt-0.5">{reservation.code}</p>
+                                          </div>
+                                          <div className="text-right">
+                                             <p className="text-xs font-black text-gray-800">{baseCurrency.symbol}{reservation.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                                             <p className="text-[11px] text-gray-500">
+                                                Abono: {baseCurrency.symbol}{resolveReservationCollected(reservation).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                {needsMoreAdvance && <span className="text-amber-700 font-black"> • Falta anticipo</span>}
+                                             </p>
+                                          </div>
                                        </div>
-                                       <div className="text-right">
-                                          <p className="text-xs font-black text-gray-800">{baseCurrency.symbol}{reservation.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
-                                          <p className="text-[11px] text-gray-500">Abono: {baseCurrency.symbol}{(reservation.balancePaid || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                                       <p className="text-[11px] text-gray-500 mt-2">
+                                          Vence: {new Date(reservation.expiryDate).toLocaleDateString()} {reservation.deliveryDate ? `• Entrega: ${new Date(reservation.deliveryDate).toLocaleDateString()}` : ''}
+                                       </p>
+                                    </button>
+                                    <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3">
+                                       <div className="flex flex-wrap gap-1">
+                                          {advanceBreakdown.map((line) => (
+                                             <span
+                                                key={`${reservation.id}-${line.label}`}
+                                                className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600"
+                                             >
+                                                {line.label}: {baseCurrency.symbol}{line.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                             </span>
+                                          ))}
+                                          {advanceBreakdown.length === 0 && (
+                                             <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">Sin anticipo</span>
+                                          )}
                                        </div>
+                                       <button
+                                          onClick={() => handleOpenReservationAdvance(reservation)}
+                                          className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-black text-emerald-700 hover:bg-emerald-100"
+                                       >
+                                          Registrar abono
+                                       </button>
                                     </div>
-                                    <p className="text-[11px] text-gray-500 mt-2">
-                                       Vence: {new Date(reservation.expiryDate).toLocaleDateString()} {reservation.deliveryDate ? `• Entrega: ${new Date(reservation.deliveryDate).toLocaleDateString()}` : ''}
-                                    </p>
-                                 </button>
+                                 </div>
                               );
                            })}
                            {recoverableOrders.length === 0 && (
@@ -10075,7 +10315,14 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                         <div className="p-4 rounded-xl border border-gray-100 bg-gray-50 text-sm">
                            <div className="flex justify-between"><span className="text-gray-500">Cliente</span><span className="font-bold text-gray-800">{showReservationReceipt.customerName}</span></div>
                            <div className="flex justify-between mt-1"><span className="text-gray-500">Total</span><span className="font-bold text-gray-800">{baseCurrency.symbol}{showReservationReceipt.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
-                           <div className="flex justify-between mt-1"><span className="text-gray-500">Abono</span><span className="font-bold text-gray-800">{baseCurrency.symbol}{(showReservationReceipt.balancePaid || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                           <div className="flex justify-between mt-1"><span className="text-gray-500">Anticipo cobrado</span><span className="font-bold text-emerald-700">{baseCurrency.symbol}{resolveReservationCollected(showReservationReceipt).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                           {buildReservationAdvanceBreakdown(resolveReservationAdvances(showReservationReceipt)).map((line) => (
+                              <div key={`receipt-advance-${line.label}`} className="flex justify-between mt-0.5 pl-3 text-[12px]">
+                                 <span className="text-gray-400">{line.label}</span>
+                                 <span className="font-semibold text-gray-600">{baseCurrency.symbol}{line.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                              </div>
+                           ))}
+                           <div className="flex justify-between mt-1"><span className="text-gray-500">Saldo</span><span className="font-bold text-gray-800">{baseCurrency.symbol}{Math.max(0, showReservationReceipt.total - resolveReservationCollected(showReservationReceipt)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                            <div className="flex justify-between mt-1"><span className="text-gray-500">Vence</span><span className="font-bold text-gray-800">{new Date(showReservationReceipt.expiryDate).toLocaleDateString()}</span></div>
                         </div>
                      </div>

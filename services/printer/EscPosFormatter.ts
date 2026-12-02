@@ -10,6 +10,7 @@ import { resolveReceiptCouponCodes } from '../../utils/receiptCouponPresentation
 import { formatReceiptVariant } from '../../utils/receiptVariant';
 import { getCloseReceiptSummary, closeTaxLabel } from '../../utils/closeReceiptSummary';
 import { getZReportPaymentMethodSummary, paymentMethodSummaryTotal } from '../../utils/zReportPaymentSummary';
+import { formatAdvanceMethodLabel, resolveReservationAdvances, sumReservationAdvances } from '../../utils/reservationAdvance';
 
 export interface EscPosLabelRecord {
   productId: string;
@@ -821,8 +822,16 @@ export const buildEscPosReservationPayload = (reservation: Reservation, config: 
 
   chunks.push(divider(width));
   pushPair(chunks, 'TOTAL RESERVA', formatMoney(config.currencySymbol || '$', reservation.total), width);
-  pushPair(chunks, 'ABONO', formatMoney(config.currencySymbol || '$', reservation.balancePaid), width);
-  pushPair(chunks, 'SALDO', formatMoney(config.currencySymbol || '$', reservation.total - reservation.balancePaid), width);
+  const advances = resolveReservationAdvances(reservation);
+  const collected = sumReservationAdvances(advances);
+  advances.forEach((advance) => {
+    const label = `ABONO ${formatAdvanceMethodLabel(advance).toUpperCase()}`;
+    pushPair(chunks, label.slice(0, 20), formatMoney(config.currencySymbol || '$', advance.amount), width);
+  });
+  if (advances.length > 1) {
+    pushPair(chunks, 'ABONO TOTAL', formatMoney(config.currencySymbol || '$', collected), width);
+  }
+  pushPair(chunks, 'SALDO', formatMoney(config.currencySymbol || '$', reservation.total - collected), width);
 
   if (reservation.notes) {
     chunks.push(divider(width));

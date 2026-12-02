@@ -14,6 +14,7 @@ import { normalizePrintCopies, resolveConfiguredPrintCopies, resolveTransactionP
 import { resolveGlobalDiscountLabel } from './globalDiscountPresentation';
 import { resolveReceiptCouponCodes } from './receiptCouponPresentation';
 import { formatReceiptVariant, receiptModifiersWithoutVariant } from './receiptVariant';
+import { formatAdvanceMethodLabel, resolveReservationAdvances, sumReservationAdvances } from './reservationAdvance';
 
 const delay = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
@@ -734,6 +735,8 @@ const printReservationInternal = async (
     const copies = requestedCopies === undefined
         ? resolveConfiguredPrintCopies(config, 'other')
         : normalizePrintCopies(requestedCopies);
+    const reservationAdvances = resolveReservationAdvances(reservation);
+    const reservationCollected = sumReservationAdvances(reservationAdvances);
 
     const receiptHtml = `
         <!DOCTYPE html>
@@ -825,11 +828,17 @@ const printReservationInternal = async (
                 </div>
                 <div class="total-row">
                     <span>ABONO RECIBIDO</span>
-                    <span>${currencySymbol}${reservation.balancePaid.toFixed(2)}</span>
+                    <span>${currencySymbol}${reservationCollected.toFixed(2)}</span>
                 </div>
+                ${reservationAdvances.map((advance) => `
+                    <div class="total-row" style="font-size: 12px; padding-left: 10px;">
+                        <span>- ${formatAdvanceMethodLabel(advance).toUpperCase()}${advance.reference ? ` (${advance.reference})` : ''}</span>
+                        <span>${currencySymbol}${Number(advance.amount).toFixed(2)}</span>
+                    </div>
+                `).join('')}
                 <div class="total-row total-final">
                     <span>SALDO PENDIENTE</span>
-                    <span>${currencySymbol}${(reservation.total - reservation.balancePaid).toFixed(2)}</span>
+                    <span>${currencySymbol}${(reservation.total - reservationCollected).toFixed(2)}</span>
                 </div>
             </div>
 
