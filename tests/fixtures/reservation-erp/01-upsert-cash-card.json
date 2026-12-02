@@ -1,0 +1,64 @@
+{
+  "case": "01-upsert-cash-card",
+  "kind": "reservation_upsert",
+  "event_id": "11111111-1111-4111-8111-111111111111",
+  "event_type": "RESERVATION_UPSERT",
+  "payload": {
+    "reservation_id": "RSV-1000",
+    "reservation_code": "RSV-ABC123",
+    "terminal_id": "T1",
+    "store_id": "STORE-1",
+    "customer_ref": "CUST-1",
+    "customer_name": "Ana Pérez",
+    "status": "ACTIVE",
+    "currency_code": "DOP",
+    "exchange_rate": 1,
+    "total": 1000,
+    "expiry_date": "2026-12-08T00:00:00.000Z",
+    "delivery_date": "2026-12-10T00:00:00.000Z",
+    "created_at": "2026-12-01T16:00:00.000Z",
+    "updated_at": "2026-12-01T16:00:00.000Z",
+    "version": 1,
+    "items": [
+      {
+        "source_item_id": "line-1",
+        "product_ref": "SKU-1",
+        "name": "Producto",
+        "quantity": 1,
+        "unit_price": 1000,
+        "total": 1000
+      }
+    ],
+    "advances": [
+      {
+        "advance_id": "RA-1",
+        "method": "CASH",
+        "method_id": "cash",
+        "method_label": "Efectivo",
+        "amount": 600,
+        "currency_code": "DOP",
+        "exchange_rate": 1,
+        "reference": null,
+        "collected_at": "2026-12-01T16:00:00.000Z",
+        "terminal_id": "T1",
+        "cashier_id": "u1",
+        "cashier_name": "Ana",
+        "cash_movement_id": "CM-ADV-RA-1"
+      },
+      {
+        "advance_id": "RA-2",
+        "method": "CARD",
+        "method_id": "card",
+        "method_label": "Tarjeta",
+        "amount": 400,
+        "currency_code": "DOP",
+        "exchange_rate": 1,
+        "reference": "AUTH-1",
+        "collected_at": "2026-12-01T16:01:00.000Z",
+        "terminal_id": "T1",
+        "cashier_id": "u1",
+        "cashier_name": "Ana"
+      }
+    ]
+  }
+}
