@@ -24,6 +24,17 @@ export interface ReservationSyncContext {
   customerRef?: string;
 }
 
+/** Transporte mínimo que necesita la cola (inyectable en pruebas). */
+export interface ReservationEventTransport {
+  pushReservationEvent(event: {
+    event_id: string;
+    event_type: string;
+    payload: Record<string, any>;
+  }): Promise<any>;
+}
+
+const TERMINAL_SYNC_KEY = 'clic_pos_reservations_sync_terminal';
+
 const MAX_BACKOFF_MS = 5 * 60 * 1000;
 const BASE_BACKOFF_MS = 15 * 1000;
 
@@ -42,8 +53,36 @@ const isDue = (event: ReservationSyncEvent, now: number): boolean => {
 export class ReservationSyncService {
   private flushing = false;
 
+  constructor(private readonly transport: ReservationEventTransport = apiSyncAdapter) {}
+
+  /**
+   * Precedencia: la terminal manda (config del ERP); si no hay valor explícito,
+   * aplica el feature flag del build/entorno.
+   */
   isEnabled(): boolean {
+    const terminalValue = (() => {
+      try {
+        return globalThis.localStorage?.getItem(TERMINAL_SYNC_KEY) ?? null;
+      } catch {
+        return null;
+      }
+    })();
+    if (terminalValue === 'true') return true;
+    if (terminalValue === 'false') return false;
     return isSyncFeatureEnabled('reservations_sync');
+  }
+
+  /** Publica el valor de `operational.reservationsSyncEnabled` de la terminal. */
+  setTerminalEnabled(value: boolean | undefined): void {
+    try {
+      if (typeof value === 'boolean') {
+        globalThis.localStorage?.setItem(TERMINAL_SYNC_KEY, String(value));
+      } else {
+        globalThis.localStorage?.removeItem(TERMINAL_SYNC_KEY);
+      }
+    } catch {
+      // storage no disponible: se queda el flag del build
+    }
   }
 
   private async loadEvents(): Promise<ReservationSyncEvent[]> {
@@ -187,7 +226,7 @@ export class ReservationSyncService {
         const sending: ReservationSyncEvent = { ...event, status: 'SENDING', updatedAt: nowIso() };
         await this.saveEvent(sending);
         try {
-          const response = await apiSyncAdapter.pushReservationEvent({
+          const response = await this.transport.pushReservationEvent({
             event_id: sending.id,
             event_type: sending.eventType,
             payload: sending.payload,

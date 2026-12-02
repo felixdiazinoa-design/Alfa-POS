@@ -1933,6 +1933,14 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       activeTerminalConfig?.operational?.reservationPolicy || RESERVATION_POLICY_DEFAULTS,
    );
 
+   // La terminal puede habilitar el canal de reservas sin recompilar el APK.
+   const reservationsSyncEnabled = activeTerminalConfig?.operational?.reservationsSyncEnabled;
+   useEffect(() => {
+      reservationSyncService.setTerminalEnabled(
+         typeof reservationsSyncEnabled === 'boolean' ? reservationsSyncEnabled : undefined,
+      );
+   }, [reservationsSyncEnabled]);
+
    // --- UX EFFECTS ---
    useEffect(() => {
       if (uxConfig.theme === 'DARK') {
