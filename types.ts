@@ -2268,7 +2268,7 @@ export interface CashMovement {
   currencyCode?: string; // For multi-currency support, defaults to base currency
   terminalId?: string; // ID of the terminal where the movement was recorded
   /** Distingue recaudos de reserva de las entradas/salidas generales de caja. */
-  movementKind?: 'GENERAL' | 'RESERVATION_ADVANCE';
+  movementKind?: 'GENERAL' | 'RESERVATION_ADVANCE' | 'RESERVATION_REFUND';
   reservationId?: string;
   reservationCode?: string;
   paymentMethodId?: string;
@@ -2440,6 +2440,8 @@ export interface ReservationAdvancePayment {
   methodLabel?: string;
   amount: number;
   currencyCode?: string;
+  exchangeRate?: number;
+  amountOriginal?: number;
   /** Referencia / autorización de tarjeta o transferencia. */
   reference?: string;
   timestamp: string;
@@ -2448,6 +2450,43 @@ export interface ReservationAdvancePayment {
   userName?: string;
   /** Movimiento de caja (IN) que respalda el efectivo recibido. */
   cashMovementId?: string;
+  /** Número de recibo de ingreso emitido por el ERP (RI-000001). */
+  receiptNumber?: string;
+  receiptIssuedAt?: string;
+}
+
+export type ReservationRefundMode = 'CASH' | 'CARD_REVERSE' | 'STORE_CREDIT';
+
+/** Reembolso instruido por el ERP sobre una reserva cancelada. */
+/** Evento de reserva en la cola local POS→ERP (idempotente por event_id). */
+export interface ReservationSyncEvent {
+  id: string;
+  reservationId: string;
+  reservationCode: string;
+  eventType: 'RESERVATION_UPSERT' | 'RESERVATION_STATUS_CHANGED';
+  version: number;
+  payload: Record<string, any>;
+  status: 'PENDING' | 'SENDING' | 'RETRY_WAIT' | 'APPLIED' | 'FAILED';
+  attempts: number;
+  nextRetryAt?: string;
+  lastError?: string;
+  lastErrorCode?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReservationRefund {
+  id: string;
+  mode: ReservationRefundMode;
+  amount: number;
+  currencyCode?: string;
+  reference?: string;
+  advanceId?: string;
+  receiptNumber?: string;
+  status: 'EXECUTED' | 'FAILED' | 'PENDING';
+  error?: string;
+  cashMovementId?: string;
+  executedAt: string;
 }
 
 export interface Reservation {
@@ -2461,6 +2500,16 @@ export interface Reservation {
   balancePaid: number;
   /** Detalle de anticipos por método de pago. */
   advancePayments?: ReservationAdvancePayment[];
+  /** Número estable asignado por el ERP (RSV-000001). */
+  reservationNumber?: string;
+  /** Versión del documento para el contrato ERP (incrementa en cada cambio). */
+  version?: number;
+  erpStatus?: string;
+  erpUpdatedAt?: string;
+  refunds?: ReservationRefund[];
+  creditNoteTransactionId?: string;
+  syncStatus?: SyncStatus;
+  syncError?: string;
   expiryDate: string;
   status: ReservationStatus;
   items: CartItem[];
@@ -2553,6 +2602,10 @@ export interface PaymentEntry {
   gatewaySignatureData?: string;
   gatewayRequireSignature?: boolean;
   gatewayRawResponse?: Record<string, any>;
+  /** Anticipo aplicado por el ERP: id estable del anticipo de la reserva. */
+  advanceId?: string;
+  /** Movimiento de caja que respalda el anticipo en efectivo. */
+  cashMovementId?: string;
 }
 
 export type RefundSettlementMode = 'WALLET' | 'CARD_VOID' | 'CARD_REFUND';

@@ -3,7 +3,7 @@ import {
   Warehouse, StockTransfer, CashMovement, InventoryLedgerEntry, LedgerConcept,
   RoleDefinition, ParkedTicket, PurchaseOrder, PurchaseOrderItem, Supplier, Watchlist,
   NCFType, FiscalDocumentCode, FiscalRangeDGII, FiscalAllocation, LocalFiscalBuffer, DocumentSeries,
-  Campaign, Coupon, ZReport, XReport, Reception, ProductStock, InventoryTracking, Reservation, InventoryCommitment, PaymentMethodDefinition, CartItem,
+  Campaign, Coupon, ZReport, XReport, Reception, ProductStock, InventoryTracking, Reservation, ReservationSyncEvent, InventoryCommitment, PaymentMethodDefinition, CartItem,
   ProductPrice, InventoryLocation
 } from '../types';
 import {
@@ -249,6 +249,7 @@ const SEED_DATA = {
   })) as ProductStock[],
   productPrices: [] as ProductPrice[],
   reservations: [] as Reservation[],
+  reservationEvents: [] as ReservationSyncEvent[],
   inventoryCommitments: [] as InventoryCommitment[],
   supplierProductPrices: [] as any[],
   inventoryTracking: [] as InventoryTracking[],

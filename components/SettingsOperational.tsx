@@ -6,6 +6,7 @@ import {
     Lock, Users, Info, Sparkles, CalendarDays, Percent, Landmark, Hash, Package,
     Image as ImageIcon
 } from 'lucide-react';
+import { normalizeReservationPolicy } from '../services/reservations/reservationContract';
 
 interface SettingsOperationalProps {
     config: any; // activeTerminal.config
@@ -74,12 +75,7 @@ const SettingsOperational: React.FC<SettingsOperationalProps> = ({ config, onUpd
         }
     };
 
-    const reservationPolicy = operational.reservationPolicy || {
-        validityDays: 7,
-        printCopies: 1,
-        requireAdvance: false,
-        minimumAdvancePercent: 20
-    };
+    const reservationPolicy = normalizeReservationPolicy(operational.reservationPolicy || {});
     const orderNumbers = {
         enabled: Boolean(operational.orderNumbers?.enabled),
         nextNumber: Math.max(1, Math.floor(Number(operational.orderNumbers?.nextNumber || 1))),
@@ -101,10 +97,12 @@ const SettingsOperational: React.FC<SettingsOperationalProps> = ({ config, onUpd
     };
 
     const handleReservationPolicyChange = (key: 'validityDays' | 'printCopies' | 'requireAdvance' | 'minimumAdvancePercent', value: number | boolean) => {
-        const nextPolicy = {
+        // La política del ERP es autoritativa: el editor solo puede moverse
+        // dentro de los rangos permitidos y nunca bajar el mínimo por debajo.
+        const nextPolicy = normalizeReservationPolicy({
             ...reservationPolicy,
-            [key]: value
-        };
+            [key]: value,
+        } as Partial<ReturnType<typeof normalizeReservationPolicy>>);
         onUpdate('operational', 'reservationPolicy', nextPolicy);
     };
 

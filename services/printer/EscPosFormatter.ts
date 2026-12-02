@@ -827,6 +827,9 @@ export const buildEscPosReservationPayload = (reservation: Reservation, config: 
   advances.forEach((advance) => {
     const label = `ABONO ${formatAdvanceMethodLabel(advance).toUpperCase()}`;
     pushPair(chunks, label.slice(0, 20), formatMoney(config.currencySymbol || '$', advance.amount), width);
+    if (advance.receiptNumber) {
+      pushTextLines(chunks, splitLines(`  Recibo ingreso: ${advance.receiptNumber}`, width));
+    }
   });
   if (advances.length > 1) {
     pushPair(chunks, 'ABONO TOTAL', formatMoney(config.currencySymbol || '$', collected), width);

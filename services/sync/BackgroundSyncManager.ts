@@ -2,6 +2,7 @@ import { isRecoveredOperation } from '../recovery/PendingOperationsRecovery';
 import { db } from '../../utils/db';
 import { dbAdapter } from '../db';
 import { apiSyncAdapter } from './ApiSyncAdapter';
+import { reservationSyncService } from '../reservations/ReservationSyncService';
 import { permissionService } from './PermissionService';
 import { InventoryLedgerEntry, CashMovement, ZReport, SyncStatus } from '../../types';
 import { isPosSaleActive, POS_SALE_ACTIVITY_EVENT } from '../../utils/posSaleActivity';
@@ -439,6 +440,11 @@ class BackgroundSyncManager {
                 await (apiSyncAdapter as any).pushCashMovement?.(item);
             }).catch((error: any) => {
                 collectionErrors.push(`cashMovements: ${error?.message || 'unknown error'}`);
+            });
+
+            // 3b) Reservas y anticipos (contrato ERP, cola idempotente propia)
+            await reservationSyncService.flush().catch((error: any) => {
+                collectionErrors.push(`reservationEvents: ${error?.message || 'unknown error'}`);
             });
 
             // 4) Z-Reports

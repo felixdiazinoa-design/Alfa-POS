@@ -54,6 +54,7 @@ import { authenticatedActivityTracker } from '../services/sync/AuthenticatedActi
 import { syncMetrics } from '../services/sync/SyncMetrics';
 import { persistMasterNumberRangesFromSnapshot } from '../services/sync/MasterNumberRangeService';
 import { extractMasterNumberRanges } from '../services/sync/masterNumberRangeContract';
+import { applyReservationOutboxEvent } from '../services/reservations/reservationOutboxHandlers';
 
 type TenantIdentity = {
     tenantId?: string | null;
@@ -2692,6 +2693,29 @@ export const processErpSyncOutbox = async (
                     syncMetrics.markApplyFinished();
                     await ackErpOutboxEvent(event.id, 'APPLIED');
                     applied += 1;
+                    continue;
+                }
+
+                // Contrato de reservas/anticipos: estado, recibos de ingreso,
+                // reembolsos instruidos y notas de crédito B04.
+                if (eventType.startsWith('RESERVATION_')) {
+                    const result = await applyReservationOutboxEvent(
+                        {
+                            id: event.id,
+                            event_type: eventType,
+                            payload: asObject<Record<string, unknown>>(event.payload),
+                        },
+                        {
+                            terminalId: binding.terminalId || params.terminalId || undefined,
+                        },
+                    );
+                    if (result.status === 'APPLIED') {
+                        await ackErpOutboxEvent(event.id, 'APPLIED');
+                        applied += 1;
+                    } else {
+                        await ackErpOutboxEvent(event.id, 'FAILED', result.error || 'RESERVATION_EVENT_APPLY_FAILED');
+                        failed += 1;
+                    }
                     continue;
                 }
 

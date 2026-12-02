@@ -5503,6 +5503,25 @@ class ApiSyncAdapter {
     }
 
     /**
+     * Evento de reserva/anticipo (`POST /reservations`).
+     *
+     * El ERP responde con `reservation_number` y los recibos de ingreso; el
+     * servicio de reservas aplica esa respuesta al documento local.
+     */
+    async pushReservationEvent(event: {
+        event_id: string;
+        event_type: string;
+        payload: Record<string, any>;
+    }): Promise<any> {
+        if (!event?.event_id) throw new Error('RESERVATION_EVENT_ID_MISSING');
+        return this.postOperationalPayload('/reservations', {
+            event_id: event.event_id,
+            event_type: event.event_type,
+            payload: event.payload,
+        }, { reauthenticateOn401: false });
+    }
+
+    /**
      * Push a single cash movement to Master
      */
     async pushCashMovement(movement: any): Promise<void> {
