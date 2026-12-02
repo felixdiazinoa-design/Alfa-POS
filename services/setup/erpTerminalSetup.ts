@@ -599,7 +599,15 @@ const normalizeTenantKey = (value: unknown): string => {
     .replace(/[^a-z0-9]+/g, '');
 };
 
-const findMappedErpTenant = (
+/**
+ * Resuelve el tenant del ERP a partir de la identidad de la sesión.
+ *
+ * `identity.tenantId` puede venir como id ERP (`tenant.id`) o como id de
+ * Cloud Admin. Se prueba el id ERP primero: si el slug quedó mal formado
+ * (p. ej. `nu_ez_retial_investment` por la ñ) y hay tenants duplicados, el
+ * match por slug elegía el tenant equivocado y el POS rechazaba la lista.
+ */
+export const findMappedErpTenant = (
   tenants: any[],
   identity: {
     tenantId?: string | null;
@@ -609,8 +617,17 @@ const findMappedErpTenant = (
   const cloudTenantId = asString(identity.tenantId);
   const tenantSlug = normalizeTenantKey(identity.tenantSlug);
 
+  // Un id vacío no debe matchear tenants con cloud_admin_tenant_id null.
+  const byErpTenantId = cloudTenantId
+    ? tenants.find((tenant) => asString(tenant?.id) === cloudTenantId)
+    : null;
+  const byCloudAdminTenantId = cloudTenantId
+    ? tenants.find((tenant) => asString(asObject(tenant?.activation).cloud_admin_tenant_id) === cloudTenantId)
+    : null;
+
   return (
-    tenants.find((tenant) => asString(asObject(tenant?.activation).cloud_admin_tenant_id) === cloudTenantId)
+    byErpTenantId
+    || byCloudAdminTenantId
     || (tenantSlug
       ? tenants.find((tenant) => normalizeTenantKey(tenant?.company_ref) === tenantSlug)
         || tenants.find((tenant) => normalizeTenantKey(tenant?.name) === tenantSlug)
