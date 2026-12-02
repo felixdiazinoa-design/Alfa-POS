@@ -832,7 +832,7 @@ const printReservationInternal = async (
                 </div>
                 ${reservationAdvances.map((advance) => `
                     <div class="total-row" style="font-size: 12px; padding-left: 10px;">
-                        <span>- ${formatAdvanceMethodLabel(advance).toUpperCase()}${advance.reference ? ` (${advance.reference})` : ''}</span>
+                        <span>- ${formatAdvanceMethodLabel(advance).toUpperCase()}${advance.receiptNumber ? ` · RI ${advance.receiptNumber}` : ''}${advance.reference ? ` (${advance.reference})` : ''}</span>
                         <span>${currencySymbol}${Number(advance.amount).toFixed(2)}</span>
                     </div>
                 `).join('')}

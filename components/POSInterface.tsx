@@ -94,11 +94,19 @@ import NumericKeypad from './NumericKeypad';
 import SafetyGateModal from './SafetyGateModal';
 import { printReservation } from '../utils/printer';
 import ReservationAdvanceModal from './ReservationAdvanceModal';
+import { reservationSyncService } from '../services/reservations/ReservationSyncService';
+import { getStoredErpSyncBinding } from '../utils/erpSyncLifecycle';
+import {
+   RESERVATION_POLICY_DEFAULTS,
+   checkReservationActivation,
+   normalizeReservationPolicy,
+} from '../services/reservations/reservationContract';
 import {
    buildReservationAdvanceBreakdown,
    buildReservationAdvancePaymentEntries,
    buildReservationAdvanceRecord,
    computeMinimumAdvance,
+   formatAdvanceMethodLabel,
    reservationNeedsMoreAdvance,
    resolveReservationAdvances,
    resolveReservationCollected,
@@ -1919,12 +1927,11 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       : showTableMapButton
          ? (hideTableExtras ? 'grid-cols-4' : 'grid-cols-5')
          : (hideTableExtras ? 'grid-cols-3' : 'grid-cols-4');
-   const reservationPolicy = activeTerminalConfig?.operational?.reservationPolicy || {
-      validityDays: 7,
-      printCopies: 1,
-      requireAdvance: false,
-      minimumAdvancePercent: 20
-   };
+   // La política es autoritativa del ERP: se normaliza dentro de los límites
+   // permitidos y nunca se acepta un override local que baje el mínimo.
+   const reservationPolicy = normalizeReservationPolicy(
+      activeTerminalConfig?.operational?.reservationPolicy || RESERVATION_POLICY_DEFAULTS,
+   );
 
    // --- UX EFFECTS ---
    useEffect(() => {
@@ -2691,13 +2698,21 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       for (const reservation of expired) {
          const warehouseId = reservation.warehouseId || defaultSalesWarehouseId || 'wh_central';
          await transferStockToCommitted(reservation.items || [], warehouseId, products, 'RELEASE');
-         await db.saveDocument('reservations', {
+         const updated: Reservation = {
             ...reservation,
             status: 'EXPIRED',
             expiredAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
+         };
+         await db.saveDocument('reservations', updated);
+         await reservationSyncService.enqueueStatusChange(updated, 'EXPIRED', {
+            terminalId,
+            storeId: getStoredErpSyncBinding().storeId || undefined,
+            customerRef: updated.customerId,
+            reason: 'Vigencia de la reserva agotada',
          });
       }
+      void reservationSyncService.flush();
 
       const refreshed = await db.get('reservations') as Reservation[] || [];
       setReservations((refreshed || []).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
@@ -5003,6 +5018,13 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          }
          await reloadReservations();
 
+         await reservationSyncService.enqueueUpsert(reservation, {
+            terminalId,
+            storeId: getStoredErpSyncBinding().storeId || undefined,
+            customerRef: reservation.customerId,
+         });
+         void reservationSyncService.flush();
+
          setShowReservationModal(false);
          setShowReservationAdvanceModal(false);
          setShowReservationReceipt(reservation);
@@ -5070,6 +5092,12 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          if (activeRecoveredReservation?.id === updated.id) {
             setActiveRecoveredReservation(updated);
          }
+         await reservationSyncService.enqueueUpsert(updated, {
+            terminalId,
+            storeId: getStoredErpSyncBinding().storeId || undefined,
+            customerRef: updated.customerId,
+         });
+         void reservationSyncService.flush();
          setShowReservationAdvanceModal(false);
          setReservationAdvanceTarget(null);
          setSuccessToast(`Abono registrado en la reserva ${reservation.code}`);
@@ -10245,7 +10273,10 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                                        <div className="flex justify-between items-start gap-2">
                                           <div>
                                              <p className="font-black text-gray-800">{reservation.customerName}</p>
-                                             <p className="text-[11px] font-bold text-gray-500 mt-0.5">{reservation.code}</p>
+                                             <p className="text-[11px] font-bold text-gray-500 mt-0.5">
+                                                {reservation.code}
+                                                {reservation.reservationNumber ? ` · ERP ${reservation.reservationNumber}` : ''}
+                                             </p>
                                           </div>
                                           <div className="text-right">
                                              <p className="text-xs font-black text-gray-800">{baseCurrency.symbol}{reservation.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
@@ -10268,6 +10299,16 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                                              >
                                                 {line.label}: {baseCurrency.symbol}{line.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                              </span>
+                                          ))}
+                                          {reservationAdvances.map((advance) => (
+                                             advance.receiptNumber ? (
+                                                <span
+                                                   key={`${reservation.id}-receipt-${advance.id}`}
+                                                   className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-black text-emerald-700"
+                                                >
+                                                   RI {advance.receiptNumber}
+                                                </span>
+                                             ) : null
                                           ))}
                                           {advanceBreakdown.length === 0 && (
                                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">Sin anticipo</span>
@@ -10314,12 +10355,18 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                         </div>
                         <div className="p-4 rounded-xl border border-gray-100 bg-gray-50 text-sm">
                            <div className="flex justify-between"><span className="text-gray-500">Cliente</span><span className="font-bold text-gray-800">{showReservationReceipt.customerName}</span></div>
+                           {showReservationReceipt.reservationNumber && (
+                              <div className="flex justify-between mt-1"><span className="text-gray-500">Nº ERP</span><span className="font-bold text-gray-800">{showReservationReceipt.reservationNumber}</span></div>
+                           )}
                            <div className="flex justify-between mt-1"><span className="text-gray-500">Total</span><span className="font-bold text-gray-800">{baseCurrency.symbol}{showReservationReceipt.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                            <div className="flex justify-between mt-1"><span className="text-gray-500">Anticipo cobrado</span><span className="font-bold text-emerald-700">{baseCurrency.symbol}{resolveReservationCollected(showReservationReceipt).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
-                           {buildReservationAdvanceBreakdown(resolveReservationAdvances(showReservationReceipt)).map((line) => (
-                              <div key={`receipt-advance-${line.label}`} className="flex justify-between mt-0.5 pl-3 text-[12px]">
-                                 <span className="text-gray-400">{line.label}</span>
-                                 <span className="font-semibold text-gray-600">{baseCurrency.symbol}{line.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                           {resolveReservationAdvances(showReservationReceipt).map((advance) => (
+                              <div key={`receipt-advance-${advance.id}`} className="flex justify-between mt-0.5 pl-3 text-[12px]">
+                                 <span className="text-gray-400">
+                                    {formatAdvanceMethodLabel(advance)}
+                                    {advance.receiptNumber ? ` · RI ${advance.receiptNumber}` : ''}
+                                 </span>
+                                 <span className="font-semibold text-gray-600">{baseCurrency.symbol}{advance.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                               </div>
                            ))}
                            <div className="flex justify-between mt-1"><span className="text-gray-500">Saldo</span><span className="font-bold text-gray-800">{baseCurrency.symbol}{Math.max(0, showReservationReceipt.total - resolveReservationCollected(showReservationReceipt)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
