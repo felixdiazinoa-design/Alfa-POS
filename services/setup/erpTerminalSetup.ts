@@ -1569,7 +1569,60 @@ export const bindTerminalFromErp = async (input: {
   // libre con el ERP corregido devuelve device_authorized distinto del equipo y
   // NO debe pasar por takeover: el takeover exige un device autorizado actual.
   const mustClaimFreeTerminal = !occupiedDeviceId && authorizationCheckFailed;
+
+  /**
+   * El takeover del ERP exige una solicitud PENDING en `terminal_auth_attempts`
+   * para el terminal objetivo. `bootstrap/check` resuelve el terminal por
+   * `device_id` (el que el equipo tenía antes), así que al elegir otra caja la
+   * solicitud queda registrada para la caja equivocada y el takeover responde
+   * "No existe una única solicitud pendiente". Se registra el intento contra el
+   * terminal seleccionado antes del takeover; el 403 DEVICE_SUPERSEDED es el
+   * resultado esperado y deja la solicitud canónica creada.
+   */
+  const prewarmTerminalTakeoverRequest = async () => {
+    try {
+      await fetchErpJson(input.erpBaseUrl, '/api/sync/terminals/register', {
+        method: 'POST',
+        headers: buildDeviceHeaders(input.posDeviceId),
+        body: {
+          device_id: input.posDeviceId,
+          tenant_id: input.tenantId || resolvedContext.tenantId,
+          tenantId: input.tenantId || resolvedContext.tenantId,
+          erp_tenant_id: resolvedContext.tenantId,
+          erpTenantId: resolvedContext.tenantId,
+          company_ref: input.tenantSlug || null,
+          company_id: asString(targetTerminal.company_id) || resolvedContext.companyId,
+          store_id: asString(targetTerminal.store_id) || resolvedContext.storeId,
+          terminal_id: targetErpTerminalId,
+          erp_terminal_id: targetErpTerminalId,
+          terminal_name: targetTerminalName,
+          terminal_code: targetTerminalCode,
+          name: targetTerminalName,
+          metadata: {
+            source: 'CLIC_POS_SETUP',
+            terminal_id: targetErpTerminalId,
+            erp_terminal_id: targetErpTerminalId,
+            device_id: input.posDeviceId,
+            purpose: 'TAKEOVER_REQUEST',
+          },
+        },
+      });
+    } catch (error) {
+      const authorizationError = error as SetupDeviceAuthorizationError;
+      if (authorizationError?.httpStatus === 403) {
+        console.info('[POS_ERP_PAIRING]', {
+          ...pairingLogBase,
+          status: 'TAKEOVER_REQUEST_RECORDED',
+          authResponseCode: authorizationError.code || 'DEVICE_SUPERSEDED',
+        });
+        return;
+      }
+      throw error;
+    }
+  };
+
   if ((occupiedByAnotherDevice && input.forceTransfer) || mustClaimFreeTerminal) {
+    await prewarmTerminalTakeoverRequest();
     await fetchErpJson(input.erpBaseUrl, `/api/settings/terminals/${encodeURIComponent(targetErpTerminalId)}/takeover`, {
       method: 'POST',
       headers: {
