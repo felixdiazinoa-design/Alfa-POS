@@ -190,6 +190,13 @@ export const buildReservationAdvancePaymentEntries = (
       amount,
       timestamp: advance.timestamp ? new Date(advance.timestamp) : new Date(),
       currencyCode: advance.currencyCode,
+      exchangeRate: advance.exchangeRate,
+      amountOriginal: advance.amountOriginal ?? amount,
+      appliedAmount: amount,
+      advanceId: advance.id,
+      ...(advance.method === 'CASH' && advance.cashMovementId
+        ? { cashMovementId: advance.cashMovementId }
+        : {}),
     });
   });
 

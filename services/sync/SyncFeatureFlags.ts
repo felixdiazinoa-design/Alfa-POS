@@ -4,7 +4,8 @@ export type SyncFeatureFlagName =
     | 'heartbeat_v2'
     | 'private_realtime'
     | 'sqlite_outbox_v2'
-    | 'pending_operations_recovery';
+    | 'pending_operations_recovery'
+    | 'reservations_sync';
 
 const DEFAULTS: Record<SyncFeatureFlagName, boolean> = {
     pending_operations_recovery: false,
@@ -15,6 +16,8 @@ const DEFAULTS: Record<SyncFeatureFlagName, boolean> = {
     private_realtime: false,
     // POS-2A/POS-2B stay dark until the ERP batch receiver is deployed.
     sqlite_outbox_v2: false,
+    // Contrato de reservas/anticipos con el ERP; se enciende por terminal.
+    reservations_sync: false,
 };
 
 const ENV_KEYS: Record<SyncFeatureFlagName, string> = {
@@ -24,6 +27,7 @@ const ENV_KEYS: Record<SyncFeatureFlagName, string> = {
     heartbeat_v2: 'VITE_HEARTBEAT_V2_ENABLED',
     private_realtime: 'VITE_PRIVATE_REALTIME_ENABLED',
     sqlite_outbox_v2: 'VITE_SQLITE_OUTBOX_V2_ENABLED',
+    reservations_sync: 'VITE_RESERVATIONS_SYNC_ENABLED',
 };
 
 const LOCAL_PREFIX = 'clic_pos_feature_';
