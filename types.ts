@@ -820,6 +820,8 @@ export interface TerminalConfig {
       requireAdvance: boolean;
       minimumAdvancePercent: number;
     };
+    /** Habilita el canal de sync de reservas/anticipos con el ERP. */
+    reservationsSyncEnabled?: boolean;
     deliveryAlerts?: {
       isDeliveryTerminal?: boolean;
       showUberEatsToast?: boolean;
@@ -1354,6 +1356,8 @@ export interface BusinessConfig {
       requireAdvance: boolean;
       minimumAdvancePercent: number;
     };
+    /** Habilita el canal de sync de reservas/anticipos con el ERP. */
+    reservationsSyncEnabled?: boolean;
   };
   ux: {
     theme: 'LIGHT' | 'DARK';
