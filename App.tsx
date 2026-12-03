@@ -314,7 +314,7 @@ import {
   resolveRegisterErpTerminalId,
   resolveRegisterTerminalCode,
 } from './services/sync/erpRegisterResponse';
-import { clearStoredSyncToken, readTerminalCredentials, saveTerminalCredentialsSync } from './services/sync/TerminalCredentialStore';
+import { clearStoredSyncToken, readTerminalCredentials, readTerminalCredentialsSync, saveTerminalCredentialsSync } from './services/sync/TerminalCredentialStore';
 import {
   clearPersistedTerminalAuthorizationBlock,
   isDeviceExplicitlyAuthorizedByBootstrap,
@@ -322,6 +322,13 @@ import {
   readPersistedTerminalAuthorizationBlock,
   type TerminalAuthorizationBlock,
 } from './utils/terminalAuthorizationGuard';
+import {
+  isDeviceRevoked,
+  isStaleAuthorizationBlock,
+  recoverTerminalAuthorization,
+  resolveAuthorizationDisplayIdentity,
+  resolveErpAuthorizationBase,
+} from './utils/terminalAuthorizationRecovery';
 import {
   normalizeCanonicalErpTerminalId,
   requireCanonicalErpTerminalId,
@@ -1994,6 +2001,7 @@ const AppContent: React.FC = () => {
     () => readPersistedTerminalAuthorizationBlock(),
   );
   const [terminalAuthorizationCheckState, setTerminalAuthorizationCheckState] = useState<TerminalAuthorizationCheckState>('idle');
+  const [terminalAuthorizationError, setTerminalAuthorizationError] = useState<string | null>(null);
   const terminalAuthorizationCheckInFlightRef = useRef(false);
   const inactivityTimerRef = useRef<number | null>(null);
   const inactivityIntervalRef = useRef<number | null>(null);
@@ -2472,19 +2480,43 @@ const AppContent: React.FC = () => {
 
   const lockSupersededTerminal = React.useCallback((
     message: string,
-    options?: { terminalId?: string | null; requestDeviceId?: string | null; payload?: unknown },
+    options?: {
+      terminalId?: string | null;
+      requestDeviceId?: string | null;
+      previousDeviceId?: string | null;
+      payload?: unknown;
+    },
   ) => {
     const payload = options?.payload && typeof options.payload === 'object'
       ? options.payload as Record<string, any>
       : {};
     const terminalId = options?.terminalId || payload.terminal_id || payload.erp_terminal_id || null;
-    const requestDeviceId = String(
+    const credentials = readTerminalCredentialsSync();
+    const previousDeviceId = String(
+      options?.previousDeviceId
+      || payload.previous_device_id
+      || payload.previousDeviceId
+      || ''
+    ).trim() || null;
+    const requestedDeviceId = String(
       options?.requestDeviceId
       || payload.request_device_id
       || payload.requestDeviceId
+      || credentials.deviceId
       || deviceId
       || ''
     ).trim() || null;
+    const revokedIds = {
+      revokedDeviceIds: credentials.revokedDeviceIds,
+      previousDeviceId: previousDeviceId || credentials.previousDeviceId,
+    };
+    const requestIsRevoked = Boolean(requestedDeviceId)
+      && isDeviceRevoked(requestedDeviceId, revokedIds);
+    const credentialDeviceId = String(credentials.deviceId || '').trim() || null;
+    // El bloqueo nunca persiste un device revocado como "solicitante actual".
+    const currentDeviceId = requestIsRevoked
+      ? (credentialDeviceId && !isDeviceRevoked(credentialDeviceId, revokedIds) ? credentialDeviceId : null)
+      : requestedDeviceId;
     const authorizedDeviceId = String(
       payload.authorized_device_id
       || payload.authorizedDeviceId
@@ -2496,89 +2528,89 @@ const AppContent: React.FC = () => {
     triggerLockdown(message, {
       terminalId,
       terminalLabel,
-      requestDeviceId,
+      requestDeviceId: currentDeviceId,
+      previousDeviceId: previousDeviceId || (requestIsRevoked ? requestedDeviceId : null),
       authorizedDeviceId,
       message: `La caja ${terminalLabel} está activa en otro equipo. La autorización debe completarse desde Cloud Admin; este dispositivo no puede autorizarse por sí mismo.`,
     });
   }, [deviceId, resolveBlockedTerminalLabel, triggerLockdown]);
 
   const completeErpDeviceReauthorization = React.useCallback(async (candidateDeviceId?: string | null): Promise<boolean> => {
-    const normalizedDeviceId = String(
-      deviceId
-      || candidateDeviceId
-      || localStorage.getItem('pos_device_id')
-      || localStorage.getItem('CLIC_POS_DEVICE_ID')
-      || ''
-    ).trim().toUpperCase();
-    if (!normalizedDeviceId || isPosOnlyCloudStagingTarget()) return false;
+    if (isPosOnlyCloudStagingTarget()) return false;
 
-    try {
-      const storedBinding = getStoredErpSyncBinding();
-      const blockedTerminalId = normalizeCanonicalErpTerminalId(
-        terminalAuthorizationBlock?.terminalId
+    const storedBinding = getStoredErpSyncBinding();
+    const result = await recoverTerminalAuthorization({
+      storage: localStorage,
+      readCredentials: readTerminalCredentialsSync,
+      saveCredentials: saveTerminalCredentialsSync,
+      resolvePersistentDeviceId: resolveOrCreatePersistentDeviceId,
+      resolveErpBase: resolveErpAuthorizationBase,
+      bootstrap: (deviceId, terminalId) => bootstrapErpSyncLifecycle(deviceId, terminalId),
+      register: (params) => registerErpSyncTerminal({
+        deviceId: params.deviceId,
+        terminalId: params.terminalId,
+        localTerminalId: params.localTerminalId || storedBinding.localTerminalId,
+        terminalName: params.terminalName || storedBinding.terminalName,
+        companyId: params.companyId || storedBinding.companyId,
+        storeId: params.storeId || storedBinding.storeId,
+      }),
+      log: (event, data) => console.info(`[AUTHORIZATION_GUARD] ${event}`, data),
+    }, {
+      terminalId: terminalAuthorizationBlock?.terminalId
         || storedBinding.terminalId
         || storedBinding.terminalUuid
-      );
-      if (!blockedTerminalId) return false;
+        || null,
+      fallbackDeviceId: candidateDeviceId,
+    });
 
-      const bootstrap = await bootstrapErpSyncLifecycle(normalizedDeviceId, blockedTerminalId);
-      const payload = (bootstrap || {}) as any;
-      const terminal = payload.terminal || payload.terminal_config?.terminal || payload.terminalConfig?.terminal || {};
-      const isAuthorized = isDeviceExplicitlyAuthorizedByBootstrap(payload, normalizedDeviceId);
-      if (!isAuthorized) return false;
-
-      const canonicalTerminalId = normalizeCanonicalErpTerminalId(
-        terminal.id
-        || payload.terminal_id
-        || payload.erp_terminal_id
-        || blockedTerminalId
-      );
-      if (!canonicalTerminalId) return false;
-
-      const registered = await registerErpSyncTerminal({
-        deviceId: normalizedDeviceId,
-        terminalId: canonicalTerminalId,
-        localTerminalId: storedBinding.localTerminalId,
-        terminalName: storedBinding.terminalName,
-        companyId: storedBinding.companyId,
-        storeId: storedBinding.storeId,
-      });
-      const refreshedCredentials = await readTerminalCredentials();
-      if (!registered || (!refreshedCredentials.deviceToken && !refreshedCredentials.syncToken)) {
-        console.warn('[AUTHORIZATION_GUARD] register completed without fresh runtime credentials', {
-          endpoint: '/api/sync/terminals/register',
-          terminalId: canonicalTerminalId,
-          deviceId: normalizedDeviceId,
-        });
-        return false;
-      }
-
-      markDeviceReauthorized(normalizedDeviceId);
-      console.info('pos_reauthorization_completed', {
-        deviceId: normalizedDeviceId,
-        terminalId: canonicalTerminalId,
-        source: 'ERP_BOOTSTRAP_CHECK_THEN_REGISTER',
-      });
-      return true;
-    } catch (error) {
+    if (result.status !== 'RECOVERED') {
+      const identityError = result.status === 'NO_IDENTITY'
+        ? 'No hay un dispositivo actual válido para autorizar. Revisa las credenciales del equipo.'
+        : result.code === 'ERP_BASE_URL_LOOPBACK' || result.code === 'ERP_BASE_URL_MISSING'
+          ? 'La autorización debe hacerse contra el ERP, no contra el Master local.'
+          : result.error || 'El ERP todavía no autoriza este dispositivo.';
+      setTerminalAuthorizationError(identityError);
       console.warn('[AUTHORIZATION_GUARD] reauthorization remains pending', {
-        endpoint: (error as any)?.code === 'SETUP_AUTH_REQUIRED'
-          ? '/api/setup/bind-terminal'
+        status: result.status,
+        endpoint: result.code === 'ERP_BASE_URL_LOOPBACK' || result.code === 'ERP_BASE_URL_MISSING'
+          ? null
           : '/api/sync/bootstrap/check',
-        status: (error as any)?.status || (error as any)?.httpStatus || null,
-        code: (error as any)?.code || null,
+        deviceId: result.deviceId || null,
+        terminalId: result.terminalId,
+        httpStatus: result.httpStatus,
+        code: result.code,
+        authorizedDeviceId: result.authorizedDeviceId,
       });
       return false;
     }
-  }, [deviceId, terminalAuthorizationBlock]);
+
+    markDeviceReauthorized(result.deviceId);
+    setTerminalAuthorizationError(null);
+    lockdownHandledRef.current = false;
+    setLicenseError(null);
+    setTerminalAuthorizationBlock(null);
+    clearPersistedTerminalAuthorizationBlock();
+    setTerminalBindingDiagnosticStatus('BOUND');
+    setCatalogDiagnosticStatus('SYNCED');
+    setSalesPushDiagnosticStatus('ENABLED');
+    setSyncAuthDiagnosticStatus('AUTHENTICATED');
+    localStorage.setItem(TERMINAL_BINDING_STATUS_KEY, 'BOUND');
+    console.info('pos_reauthorization_completed', {
+      deviceId: result.deviceId,
+      terminalId: result.terminalId,
+      source: 'ERP_BOOTSTRAP_CHECK_THEN_REGISTER',
+    });
+    return true;
+  }, [terminalAuthorizationBlock]);
 
   const retryTerminalAuthorization = React.useCallback(async (): Promise<boolean> => {
     if (terminalAuthorizationCheckInFlightRef.current || !terminalAuthorizationBlock) return false;
 
     terminalAuthorizationCheckInFlightRef.current = true;
     setTerminalAuthorizationCheckState('checking');
+    setTerminalAuthorizationError(null);
     try {
-      const authorized = await completeErpDeviceReauthorization(deviceId);
+      const authorized = await completeErpDeviceReauthorization();
       if (authorized) {
         lockdownHandledRef.current = false;
         setLicenseError(null);
@@ -2604,13 +2636,40 @@ const AppContent: React.FC = () => {
     }
   }, [completeErpDeviceReauthorization, deviceId, terminalAuthorizationBlock]);
 
+  // Recuperación automática al arrancar: si el bloqueo persistido apunta a un
+  // device revocado/anterior pero las credenciales tienen el device autorizado
+  // actual, se reintenta una sola vez. Evita el bloqueo pegado tras un takeover.
+  const autoAuthRecoveryAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (!terminalAuthorizationBlock || autoAuthRecoveryAttemptedRef.current) return;
+    if (terminalAuthorizationCheckInFlightRef.current) return;
+    const credentials = readTerminalCredentialsSync();
+    if (!credentials.deviceId) return;
+    const stale = isStaleAuthorizationBlock(terminalAuthorizationBlock, {
+      credentialsDeviceId: credentials.deviceId,
+      revokedDeviceIds: credentials.revokedDeviceIds,
+      previousDeviceId: credentials.previousDeviceId,
+    });
+    if (!stale) return;
+    autoAuthRecoveryAttemptedRef.current = true;
+    void retryTerminalAuthorization();
+  }, [terminalAuthorizationBlock, retryTerminalAuthorization]);
+
   useEffect(() => {
     const handleDeviceRevoked = (event: Event) => {
       const detail = (event as CustomEvent<DeviceRevocationDetail>).detail;
-      const revokedDeviceId = detail?.previousDeviceId || (detail as any)?.deviceId || deviceId;
+      // `previousDeviceId` es el equipo revocado (auditoría). El device actual de
+      // la sesión sale de las credenciales, nunca del evento.
+      const credentials = readTerminalCredentialsSync();
+      const currentDeviceId = String(credentials.deviceId || '').trim() || deviceId;
       lockSupersededTerminal(
         detail?.message || DEVICE_SUPERSEDED_MESSAGE,
-        { terminalId: detail?.terminalId || null, requestDeviceId: revokedDeviceId, payload: detail?.payload },
+        {
+          terminalId: detail?.terminalId || null,
+          requestDeviceId: currentDeviceId || null,
+          previousDeviceId: detail?.previousDeviceId || null,
+          payload: detail?.payload,
+        },
       );
     };
 
@@ -10782,6 +10841,13 @@ const AppContent: React.FC = () => {
   }
 
   if (terminalAuthorizationBlock) {
+    const authorizationCredentials = readTerminalCredentialsSync();
+    const authorizationDisplay = resolveAuthorizationDisplayIdentity(terminalAuthorizationBlock, {
+      credentialsDeviceId: authorizationCredentials.deviceId,
+      revokedDeviceIds: authorizationCredentials.revokedDeviceIds,
+      previousDeviceId: authorizationCredentials.previousDeviceId,
+      storageDeviceId: localStorage.getItem('CLIC_POS_DEVICE_ID'),
+    });
     return (
       <div className="fixed inset-0 z-[200000] flex items-center justify-center overflow-y-auto bg-slate-950/70 p-4 backdrop-blur-md">
         <section
@@ -10817,11 +10883,33 @@ const AppContent: React.FC = () => {
               {terminalAuthorizationBlock.message}
             </p>
 
-            {terminalAuthorizationBlock.requestDeviceId && (
+            {authorizationDisplay.currentDeviceId && (
               <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-4">
-                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">Dispositivo solicitante</p>
+                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">Dispositivo actual</p>
                 <p className="mt-1 break-all font-mono text-sm font-black text-slate-900">
-                  {terminalAuthorizationBlock.requestDeviceId}
+                  {authorizationDisplay.currentDeviceId}
+                </p>
+              </div>
+            )}
+
+            {terminalAuthorizationBlock.authorizedDeviceId
+              && terminalAuthorizationBlock.authorizedDeviceId !== authorizationDisplay.currentDeviceId && (
+              <div className="rounded-2xl border border-blue-100 bg-blue-50 px-4 py-4">
+                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-blue-600">Dispositivo autorizado en el ERP</p>
+                <p className="mt-1 break-all font-mono text-sm font-black text-blue-900">
+                  {terminalAuthorizationBlock.authorizedDeviceId}
+                </p>
+              </div>
+            )}
+
+            {authorizationDisplay.showPrevious && (
+              <div className="rounded-2xl border border-amber-100 bg-amber-50 px-4 py-4">
+                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-600">Dispositivo anterior revocado</p>
+                <p className="mt-1 break-all font-mono text-sm font-black text-amber-800">
+                  {authorizationDisplay.previousDeviceId}
+                </p>
+                <p className="mt-1 text-[11px] font-semibold text-amber-700">
+                  Este equipo ya no se usa para autorizar. El dispositivo actual es el de arriba.
                 </p>
               </div>
             )}
@@ -10839,6 +10927,12 @@ const AppContent: React.FC = () => {
               <RefreshCw size={18} className={terminalAuthorizationCheckState === 'checking' ? 'animate-spin' : ''} />
               {terminalAuthorizationCheckState === 'checking' ? 'Validando autorización...' : 'Comprobar autorización de Cloud Admin'}
             </button>
+
+            {terminalAuthorizationError && (
+              <p className="rounded-2xl border border-rose-100 bg-rose-50 px-4 py-3 text-center text-xs font-black text-rose-700">
+                {terminalAuthorizationError}
+              </p>
+            )}
           </div>
         </section>
       </div>

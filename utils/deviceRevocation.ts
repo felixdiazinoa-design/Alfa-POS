@@ -1,4 +1,5 @@
 import { Preferences } from '@capacitor/preferences';
+import { recordRevokedDeviceId } from '../services/sync/TerminalCredentialStore';
 
 export const DEVICE_REVOKED_EVENT = 'clic-pos-device-revoked';
 export const DEVICE_SUPERSEDED_MESSAGE = 'Este equipo ya no está autorizado para esta terminal. La caja fue tomada por otro dispositivo.';
@@ -226,6 +227,16 @@ const shouldSuppressFreshAuthorizationRevocation = (detail: DeviceRevocationDeta
 
 export const dispatchDeviceRevoked = (detail: DeviceRevocationDetail) => {
   if (shouldSuppressFreshAuthorizationRevocation(detail)) return;
+
+  // Un device revocado no puede volver a enviarse al ERP en un reintento.
+  // Se registra antes de notificar para que la pantalla y el check lo excluyan.
+  try {
+    recordRevokedDeviceId(detail?.previousDeviceId || '', {
+      previousDeviceId: detail?.previousDeviceId || null,
+    });
+  } catch (error) {
+    console.warn('[device_revocation] record_revoked_device_failed', error);
+  }
 
   window.dispatchEvent(new CustomEvent<DeviceRevocationDetail>(DEVICE_REVOKED_EVENT, {
     detail,

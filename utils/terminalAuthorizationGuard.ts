@@ -2,7 +2,10 @@ export type TerminalAuthorizationBlock = {
   terminalId?: string | null;
   terminalLabel: string;
   message: string;
+  /** Device con el que se intentó entrar (el actual, nunca uno revocado). */
   requestDeviceId?: string | null;
+  /** Device anterior/revocado, solo para auditoría y visualización. */
+  previousDeviceId?: string | null;
   authorizedDeviceId?: string | null;
 };
 
@@ -42,6 +45,7 @@ export const readPersistedTerminalAuthorizationBlock = (
       terminalLabel,
       message,
       requestDeviceId: String(parsed.requestDeviceId || '').trim() || null,
+      previousDeviceId: String(parsed.previousDeviceId || '').trim() || null,
       authorizedDeviceId: String(parsed.authorizedDeviceId || '').trim() || null,
     };
   } catch {
@@ -59,6 +63,7 @@ export const persistTerminalAuthorizationBlock = (
     terminalLabel: String(block.terminalLabel || '').trim() || 'Caja vinculada',
     message: String(block.message || '').trim(),
     requestDeviceId: String(block.requestDeviceId || '').trim() || null,
+    previousDeviceId: String(block.previousDeviceId || '').trim() || null,
     authorizedDeviceId: String(block.authorizedDeviceId || '').trim() || null,
   }));
 };
