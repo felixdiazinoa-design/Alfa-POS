@@ -447,7 +447,7 @@ const fetchErpJson = async (
       });
       throw new SetupErpRequestError(
         backendCode,
-        'La autorización debe completarse desde Cloud Admin. Este dispositivo no puede autorizarse por sí mismo.',
+        'La autorización debe completarse desde Alfa-Admin. Este dispositivo no puede autorizarse por sí mismo.',
         { httpStatus: response.status, payload: asObject(payload) },
       );
     }
@@ -1575,7 +1575,7 @@ export const bindTerminalFromErp = async (input: {
     });
     throw new SetupDeviceAuthorizationError(
       resolveBackendCode(authorizationPayload) || 'DEVICE_NOT_AUTHORIZED',
-      'La autorización debe completarse desde Cloud Admin. Este dispositivo no puede autorizarse por sí mismo.',
+      'La autorización debe completarse desde Alfa-Admin. Este dispositivo no puede autorizarse por sí mismo.',
       {
         httpStatus: 403,
         payload: authorizationPayload,
