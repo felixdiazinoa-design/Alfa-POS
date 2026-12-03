@@ -24,6 +24,10 @@ export interface TerminalCredentials {
     authStatus?: string | null;
     lastAuthError?: string | null;
     lastReauthAttemptAt?: string | null;
+    /** Device anterior que disparó una revocación; solo auditoría/UI. */
+    previousDeviceId?: string | null;
+    /** Devices que el ERP marcó como revocados/sustituidos en este equipo. */
+    revokedDeviceIds?: string[] | null;
     masterIp?: string | null;
     masterUrl?: string | null;
     setupMode?: string | null;
@@ -325,6 +329,32 @@ export const saveTerminalCredentialsSync = (patch: TerminalCredentials): Termina
     }
     void saveTerminalCredentials(patch);
     return next;
+};
+
+/**
+ * Registra un device revocado/sustituido para no volver a enviarlo al ERP.
+ * El device actual (si es distinto) se conserva como identidad operativa.
+ */
+export const recordRevokedDeviceId = (
+    deviceId: string,
+    options?: { previousDeviceId?: string | null },
+): TerminalCredentials => {
+    const normalized = cleanString(deviceId)?.toUpperCase();
+    if (!normalized) return readTerminalCredentialsSync();
+    const current = readTerminalCredentialsSync();
+    const revoked = new Set(
+        (Array.isArray(current.revokedDeviceIds) ? current.revokedDeviceIds : [])
+            .map((value) => String(value || '').trim().toUpperCase())
+            .filter(Boolean),
+    );
+    revoked.add(normalized);
+    const previousDeviceId = cleanString(options?.previousDeviceId)?.toUpperCase()
+        || cleanString(current.previousDeviceId)?.toUpperCase()
+        || null;
+    return saveTerminalCredentialsSync({
+        revokedDeviceIds: Array.from(revoked).slice(-10),
+        previousDeviceId,
+    });
 };
 
 export const clearStoredSyncToken = (): void => {

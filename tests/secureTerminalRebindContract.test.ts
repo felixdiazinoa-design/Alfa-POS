@@ -36,11 +36,18 @@ test('revinculación usa UUID canónico y bootstrap antes de register', () => {
 });
 
 test('DEVICE_SUPERSEDED bloquea inmediatamente y solo se desbloquea después de register con credenciales', () => {
+  const recoverySource = readFileSync(
+    new URL('../utils/terminalAuthorizationRecovery.ts', import.meta.url),
+    'utf8'
+  );
   assert.match(appSource, /lockSupersededTerminal\(blockingMessage/);
   assert.match(appSource, /markSyncDeviceTokenInvalid\('DEVICE_SUPERSEDED'\)/);
   assert.match(appSource, /clearStoredSyncToken\(\)/);
-  assert.match(appSource, /registerErpSyncTerminal\([\s\S]*readTerminalCredentials\(\)/);
-  assert.match(appSource, /!registered \|\| \(!refreshedCredentials\.deviceToken && !refreshedCredentials\.syncToken\)/);
+  // El register con credenciales frescas vive ahora en el helper de recuperación.
+  assert.match(recoverySource, /await deps\.register\(/);
+  assert.match(recoverySource, /!refreshed\.deviceToken && !refreshed\.syncToken/);
+  assert.match(recoverySource, /clearStaleAuthorizationArtifacts/);
+  assert.match(appSource, /recoverTerminalAuthorization\(/);
   assert.match(appSource, /Math\.min\(5000 \* \(2 \*\* attempt\), 60000\)/);
   assert.match(revocationSource, /if \(detail\.reason === 'DEVICE_SUPERSEDED'\) return false/);
 });
