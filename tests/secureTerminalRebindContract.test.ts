@@ -59,7 +59,7 @@ test('la selección de tipo de terminal siempre precede la lista cuando no exist
 });
 
 test('la interfaz ERP identifica el device y no ofrece autoautorizar', () => {
-  assert.match(selectorSource, /La autorización debe completarse desde Cloud Admin/);
+  assert.match(selectorSource, /La autorización debe completarse desde Alfa-Admin/);
   assert.match(selectorSource, /authorizationIssue\.generatedDeviceId/);
   assert.match(selectorSource, /Reintentar solo consulta si la autorización externa ya fue completada/);
   assert.match(selectorSource, /!expectsErpDirect && \(/);

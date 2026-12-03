@@ -1886,7 +1886,7 @@ class ApiSyncAdapter {
                     ? 'WAITING_CLOUD_ADMIN_REAUTHORIZATION'
                     : `HTTP_${response.status}`);
             if (this.isWaitingCloudAdminAuthResponse(response.status, parsedError.data, parsedError.text)) {
-                const error = new Error('WAITING_CLOUD_ADMIN_REAUTHORIZATION: Este equipo todavía no está autorizado. Solicita reautorización desde Cloud-Admin.');
+                const error = new Error('WAITING_CLOUD_ADMIN_REAUTHORIZATION: Este equipo todavía no está autorizado. Solicita reautorización desde Alfa-Admin.');
                 console.warn('POS_REAUTH_FAILED', {
                     terminalId: target.terminalId,
                     deviceId,
@@ -2410,7 +2410,7 @@ class ApiSyncAdapter {
         setSyncAuthDiagnosticStatus('DEVICE_NOT_AUTHORIZED');
 
         const backendCode = this.normalizeBackendCode(input.payload) || 'DEVICE_NOT_AUTHORIZED';
-        const error = new Error('DEVICE_NOT_AUTHORIZED: Esta Caja está vinculada, pero este equipo no está autorizado en el ERP. Solicita reautorización desde Cloud-Admin o usa un código de vinculación.');
+        const error = new Error('DEVICE_NOT_AUTHORIZED: Esta Caja está vinculada, pero este equipo no está autorizado en el ERP. Solicita reautorización desde Alfa-Admin o usa un código de vinculación.');
         console.warn('[DEVICE_NOT_AUTHORIZED]', {
             endpoint: input.endpoint,
             terminalId: this.resolveOperationalTarget(input.operation)?.terminalId || null,
@@ -2785,7 +2785,7 @@ class ApiSyncAdapter {
                     };
                 }
             }
-            const error = new Error('DEVICE_NOT_AUTHORIZED: Esta Caja está vinculada, pero este equipo no está autorizado en el ERP. Solicita reautorización desde Cloud-Admin o usa un código de vinculación.');
+            const error = new Error('DEVICE_NOT_AUTHORIZED: Esta Caja está vinculada, pero este equipo no está autorizado en el ERP. Solicita reautorización desde Alfa-Admin o usa un código de vinculación.');
             this.markOperationalAuthNeedsReauth({
                 operation,
                 endpoint: `${target.baseUrl}/auth`,
@@ -2878,7 +2878,7 @@ class ApiSyncAdapter {
                     tenantId,
                 });
                 if (!this.canAttemptOperationalReauth()) {
-                    const error = new Error('DEVICE_TOKEN_MISSING_LOCAL: Esta caja necesita reautorización. Reintenta autorización o aprueba el equipo desde Cloud-Admin.');
+                    const error = new Error('DEVICE_TOKEN_MISSING_LOCAL: Esta caja necesita reautorización. Reintenta autorización o aprueba el equipo desde Alfa-Admin.');
                     throw this.markOperationalAuthNeedsReauth({
                         operation,
                         endpoint: `${target.baseUrl}/terminals/register`,
@@ -2972,7 +2972,7 @@ class ApiSyncAdapter {
                             deviceToken = recovered.deviceToken;
                         }
                     }
-                    const error = new Error('WAITING_CLOUD_ADMIN_REAUTHORIZATION: Esta caja necesita reautorización. Solicita reautorización desde Cloud-Admin.');
+                    const error = new Error('WAITING_CLOUD_ADMIN_REAUTHORIZATION: Esta caja necesita reautorización. Solicita reautorización desde Alfa-Admin.');
                     console.warn('pos_auth_blocked_by_erp', {
                         terminalId: target.terminalId,
                         deviceId,

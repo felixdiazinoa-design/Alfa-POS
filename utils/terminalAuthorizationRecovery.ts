@@ -115,7 +115,7 @@ export const isLoopbackErpBase = (baseUrl: string | null | undefined): boolean =
 };
 
 /**
- * Base para autorización Cloud Admin/ERP. Nunca el Master local: en Android el
+ * Base para autorización Alfa-Admin/ERP. Nunca el Master local: en Android el
  * Master (`localhost:3001`) responde 404 a `/api/sync/bootstrap/check`.
  */
 export const resolveErpAuthorizationBase = (): { baseUrl: string | null; error: string | null } => {

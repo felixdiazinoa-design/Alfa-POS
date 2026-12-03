@@ -330,7 +330,7 @@ const Settings: React.FC<SettingsProps> = (props) => {
       const portalUrl = resolvePosApkPortalUrl(props.config);
       const shouldOpenPortal = await clicConfirm(
         `No se pudo consultar la actualización del APK.\n\n` +
-        `El POS sigue operando normal. Esto suele pasar cuando el endpoint de Cloud-Admin todavía no está publicado, no tiene CORS habilitado o no hay conexión.\n\n` +
+        `El POS sigue operando normal. Esto suele pasar cuando el endpoint de Alfa-Admin todavía no está publicado, no tiene CORS habilitado o no hay conexión.\n\n` +
         `Endpoint consultado:\n${endpointUrl}\n\n` +
         `¿Desea abrir la pantalla de APK POS para descarga manual?\n${portalUrl}`
       );

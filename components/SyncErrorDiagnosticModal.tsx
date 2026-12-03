@@ -447,7 +447,7 @@ const SyncErrorDiagnosticModal: React.FC<SyncErrorDiagnosticModalProps> = ({ dia
       result.registerBody = register.text.slice(0, 1000);
       const newDeviceToken = pickDeviceToken(register.data);
       if (!register.ok || !newDeviceToken) {
-        throw new Error(`Pendiente de autorización en Cloud-Admin (${register.status}).`);
+        throw new Error(`Pendiente de autorización en Alfa-Admin (${register.status}).`);
       }
 
       persistSyncDeviceToken(newDeviceToken, 'TAKEOVER');
@@ -583,7 +583,7 @@ const SyncErrorDiagnosticModal: React.FC<SyncErrorDiagnosticModalProps> = ({ dia
             <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4">
               <p className="text-[10px] font-black uppercase tracking-[0.24em] text-amber-600">Reautorización requerida</p>
               <p className="mt-2 text-sm font-bold leading-relaxed text-amber-900">
-                Esta Caja está vinculada, pero este equipo no está autorizado en el ERP. Solicita reautorización desde Cloud-Admin o usa un código de vinculación.
+                Esta Caja está vinculada, pero este equipo no está autorizado en el ERP. Solicita reautorización desde Alfa-Admin o usa un código de vinculación.
               </p>
               <p className="mt-2 text-xs font-semibold text-amber-800">
                 La data local no se borra y la terminal no vuelve a la pantalla de activación. La sincronización queda bloqueada hasta renovar la autorización.
@@ -737,7 +737,7 @@ const SyncErrorDiagnosticModal: React.FC<SyncErrorDiagnosticModalProps> = ({ dia
           {isDeviceNotAuthorized ? (
             <div className="flex flex-col gap-2 sm:min-w-[18rem]">
               <p className="rounded-2xl border border-blue-100 bg-blue-50 px-4 py-3 text-xs font-bold leading-relaxed text-blue-800">
-                Autoriza este device en Cloud-Admin y luego reintenta la conexión. No se requiere código manual.
+                Autoriza este device en Alfa-Admin y luego reintenta la conexión. No se requiere código manual.
               </p>
               <button
                 type="button"
