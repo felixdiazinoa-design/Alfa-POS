@@ -2531,7 +2531,7 @@ const AppContent: React.FC = () => {
       requestDeviceId: currentDeviceId,
       previousDeviceId: previousDeviceId || (requestIsRevoked ? requestedDeviceId : null),
       authorizedDeviceId,
-      message: `La caja ${terminalLabel} está activa en otro equipo. La autorización debe completarse desde Cloud Admin; este dispositivo no puede autorizarse por sí mismo.`,
+      message: `La caja ${terminalLabel} está activa en otro equipo. La autorización debe completarse desde Alfa-Admin; este dispositivo no puede autorizarse por sí mismo.`,
     });
   }, [deviceId, resolveBlockedTerminalLabel, triggerLockdown]);
 
@@ -10915,7 +10915,7 @@ const AppContent: React.FC = () => {
             )}
 
             <div className="rounded-2xl border border-blue-100 bg-blue-50 px-4 py-4 text-sm font-semibold leading-relaxed text-blue-900">
-              Use el equipo que ya tiene esta caja, seleccione otra terminal disponible o reautorice este dispositivo desde Cloud-Admin. Esta pantalla no permitirá entrar al POS mientras la caja continúe ocupada.
+              Use el equipo que ya tiene esta caja, seleccione otra terminal disponible o reautorice este dispositivo desde Alfa-Admin. Esta pantalla no permitirá entrar al POS mientras la caja continúe ocupada.
             </div>
 
             <button
@@ -10925,7 +10925,7 @@ const AppContent: React.FC = () => {
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-slate-950 px-5 py-4 text-sm font-black uppercase tracking-[0.12em] text-white shadow-xl transition active:scale-[0.98] disabled:cursor-wait disabled:opacity-70"
             >
               <RefreshCw size={18} className={terminalAuthorizationCheckState === 'checking' ? 'animate-spin' : ''} />
-              {terminalAuthorizationCheckState === 'checking' ? 'Validando autorización...' : 'Comprobar autorización de Cloud Admin'}
+              {terminalAuthorizationCheckState === 'checking' ? 'Validando autorización...' : 'Comprobar autorización de Alfa-Admin'}
             </button>
 
             {terminalAuthorizationError && (

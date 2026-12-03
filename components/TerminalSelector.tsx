@@ -765,7 +765,7 @@ const describeTerminalListFailure = (
 ): string => {
   const raw = err instanceof Error ? err.message : String(err);
   if (/DEVICE_NOT_AUTHORIZED|TAKEOVER_REQUIRED|DEVICE_SUPERSEDED/i.test(raw)) {
-    return 'Esta caja ya está vinculada a otro equipo. Reautoriza este device desde Cloud-Admin y luego presiona Reintentar autorización. No se creará otra terminal.';
+    return 'Esta caja ya está vinculada a otro equipo. Reautoriza este device desde Alfa-Admin y luego presiona Reintentar autorización. No se creará otra terminal.';
   }
   const lower = raw.toLowerCase();
   const isNetwork =
@@ -994,7 +994,7 @@ export const TerminalSelector: React.FC<TerminalSelectorProps> = ({
         setError('La Maestra no devolvió terminales de Toma de pedidos disponibles. Créala primero en el ERP y sincroniza la Maestra.');
       }
       if (deduped.duplicatesRemoved > 0) {
-        setError(`El ERP/Cloud-Admin devolvió ${deduped.duplicatesRemoved} terminal duplicada(s). El POS ocultó las fantasma y usará una sola caja operativa.`);
+        setError(`El ERP/Alfa-Admin devolvió ${deduped.duplicatesRemoved} terminal duplicada(s). El POS ocultó las fantasma y usará una sola caja operativa.`);
       }
       setTenantId(data.tenant_id || 'default-tenant');
       if (data.tenant_name) {
@@ -1605,7 +1605,7 @@ export const TerminalSelector: React.FC<TerminalSelectorProps> = ({
           setPendingTerminal(terminalWithDevice);
           setAuthorizationIssue({
             code: 'TAKEOVER_REQUIRED',
-            message: 'Pendiente de autorización en Cloud-Admin.',
+            message: 'Pendiente de autorización en Alfa-Admin.',
             httpStatus: 409,
             terminal: terminalWithDevice,
             currentDeviceId: err.currentDeviceId || null,
@@ -1738,7 +1738,7 @@ export const TerminalSelector: React.FC<TerminalSelectorProps> = ({
             <p className="mb-2 text-[11px] font-black uppercase tracking-[0.35em] text-slate-400">Activar Terminal</p>
             <h3 className="text-xl font-black tracking-tight text-slate-900 sm:text-2xl">Selecciona la caja para este equipo</h3>
             <p className="mt-2 text-sm font-medium leading-relaxed text-slate-500">
-              El equipo quedará vinculado a una terminal operativa del ERP. Si la caja está en otro equipo, Cloud-Admin debe reautorizar este device.
+              El equipo quedará vinculado a una terminal operativa del ERP. Si la caja está en otro equipo, Alfa-Admin debe reautorizar este device.
             </p>
           </div>
           <div className="w-full rounded-2xl border border-blue-100 bg-blue-50 px-4 py-3 text-left shadow-inner sm:w-auto sm:max-w-[18rem] sm:text-right">
