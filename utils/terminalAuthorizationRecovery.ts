@@ -141,8 +141,13 @@ export const isDeviceRevoked = (
  * Se salta cualquier candidato revocado/anterior.
  */
 export const resolveAuthoritativeDeviceId = (input: DeviceIdentityInput): string => {
+  // El device de las credenciales es EL device actual. Si una revocación vieja
+  // lo dejó dentro de revokedDeviceIds/previousDeviceId, se intenta igual: el
+  // ERP decide si sigue autorizado (bootstrap). Si no, el bloqueo se mantiene.
+  const credentialsDevice = normalizeDevice(input.credentialsDeviceId);
+  if (credentialsDevice) return credentialsDevice;
+
   const candidates = [
-    input.credentialsDeviceId,
     input.persistentDeviceId,
     input.storageDeviceId,
     input.pairingDeviceId,
@@ -370,13 +375,20 @@ export const recoverTerminalAuthorization = async (
   }
 
   clearStaleAuthorizationArtifacts(storage, deviceId);
+  // Si el device autorizado estaba auto-revocado por un bloqueo viejo, se
+  // limpia: las credenciales ya no pueden seguir apuntando a él como anterior.
+  const revokedAfterRecovery = normalizeList(credentials.revokedDeviceIds)
+    .filter((value) => normalizeDevice(value) !== deviceId);
+  const previousAfterRecovery = normalizeDevice(credentials.previousDeviceId) === deviceId
+    ? null
+    : normalizeDevice(credentials.previousDeviceId) || null;
   deps.saveCredentials({
     deviceId,
     authStatus: 'AUTHENTICATED',
     lastAuthError: null,
     lastReauthAttemptAt: null,
-    previousDeviceId: normalizeDevice(credentials.previousDeviceId) || null,
-    revokedDeviceIds: normalizeList(credentials.revokedDeviceIds),
+    previousDeviceId: previousAfterRecovery,
+    revokedDeviceIds: revokedAfterRecovery,
   });
 
   log('terminal_auth_recovery_completed', {

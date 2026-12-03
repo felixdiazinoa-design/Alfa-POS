@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { TerminalCredentials } from '../services/sync/TerminalCredentialStore';
+import {
+  readTerminalCredentialsSync,
+  recordRevokedDeviceId,
+  saveTerminalCredentialsSync,
+  type TerminalCredentials,
+} from '../services/sync/TerminalCredentialStore';
 import {
   isDeviceRevoked,
   isLoopbackErpBase,
@@ -119,7 +124,37 @@ test('caso real: credenciales FC34 con bloqueo viejo CDF → check FC34, registr
   assert.equal(harness.getCredentials().deviceToken, 'device-token-fresh');
 });
 
-test('caso revocado real: credenciales CDF con bloqueo CDF → no envía CDF ni limpia', async () => {
+test('credenciales revocadas: si el ERP no autoriza, no registra ni limpia el bloqueo', async () => {
+  const storage = makeStorage({ [BLOCK]: blockFor(CDF, CDF), clic_sync_last_auth_error: 'DEVICE_SUPERSEDED' });
+  const harness = makeHarness({
+    storage,
+    persistentDeviceId: CDF,
+    credentials: {
+      deviceId: CDF,
+      previousDeviceId: CDF,
+      revokedDeviceIds: [CDF],
+      authStatus: 'NEEDS_REAUTH',
+      lastAuthError: 'DEVICE_SUPERSEDED',
+    },
+    bootstrap: async () => ({
+      device_authorized: false,
+      requires_reauth: true,
+      authorization_status: 'DEVICE_SUPERSEDED',
+      authorized_device_id: CDF,
+    }),
+  });
+
+  const result = await recoverTerminalAuthorization(harness.deps, { terminalId: TERMINAL });
+
+  assert.equal(result.status, 'STILL_BLOCKED');
+  assert.equal(harness.calls.bootstrap.length, 1);
+  assert.equal(harness.calls.bootstrap[0].deviceId, CDF);
+  assert.equal(harness.calls.register.length, 0);
+  assert.notEqual(storage.getItem(BLOCK), null);
+  assert.equal(storage.getItem('clic_sync_last_auth_error'), 'DEVICE_SUPERSEDED');
+});
+
+test('device actual auto-revocado: si el ERP lo autoriza, recupera y limpia revokedDeviceIds', async () => {
   const storage = makeStorage({ [BLOCK]: blockFor(CDF, CDF), clic_sync_last_auth_error: 'DEVICE_SUPERSEDED' });
   const harness = makeHarness({
     storage,
@@ -135,11 +170,13 @@ test('caso revocado real: credenciales CDF con bloqueo CDF → no envía CDF ni 
 
   const result = await recoverTerminalAuthorization(harness.deps, { terminalId: TERMINAL });
 
-  assert.equal(result.status, 'NO_IDENTITY');
-  assert.equal(harness.calls.bootstrap.length, 0);
-  assert.equal(harness.calls.register.length, 0);
-  assert.notEqual(storage.getItem(BLOCK), null);
-  assert.equal(storage.getItem('clic_sync_last_auth_error'), 'DEVICE_SUPERSEDED');
+  assert.equal(result.status, 'RECOVERED');
+  assert.equal(result.deviceId, CDF);
+  assert.equal(storage.getItem(BLOCK), null);
+  const credentials = harness.getCredentials();
+  assert.deepEqual(credentials.revokedDeviceIds, []);
+  assert.equal(credentials.previousDeviceId, null);
+  assert.equal(credentials.authStatus, 'AUTHENTICATED');
 });
 
 test('sin credenciales no usa previousDeviceId ni el Master local', async () => {
@@ -271,5 +308,24 @@ test('la autorización Cloud Admin nunca usa una base loopback/Master', () => {
     } else {
       Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: previous });
     }
+  }
+});
+
+
+test('recordRevokedDeviceId nunca auto-revoca el device actual de las credenciales', () => {
+  const previous = (globalThis as any).localStorage;
+  const storage = new MemoryStorage();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  try {
+    storage.setItem('clic_terminal_credentials_v1', JSON.stringify({ deviceId: CDF, authStatus: 'AUTHENTICATED' }));
+    const afterSelf = recordRevokedDeviceId(CDF, { previousDeviceId: CDF });
+    assert.deepEqual(afterSelf.revokedDeviceIds || [], []);
+    assert.equal(afterSelf.deviceId, CDF);
+
+    const afterOther = recordRevokedDeviceId('ANDROID-OTRO00000000000', { previousDeviceId: CDF });
+    assert.deepEqual(afterOther.revokedDeviceIds, ['ANDROID-OTRO00000000000']);
+    assert.equal(readTerminalCredentialsSync().deviceId, CDF);
+  } finally {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: previous });
   }
 });
