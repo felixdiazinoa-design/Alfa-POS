@@ -9790,17 +9790,24 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          {showCardReader && (
             <CardReaderModal
                customers={customers}
+               ticketTotal={cartTotal}
+               egoCashRate={config.loyalty?.redeemRate || 1}
+               egoCashChannel={loyaltyRedeemChannel}
                onClose={() => setShowCardReader(false)}
                onCustomer={(customer) => {
-                  // Todo se resuelve en el lector: se asigna el socio y se cierra.
-                  // Antes se abría el modal antiguo de 'Tarjeta de Lealtad', que
-                  // volvía a pedir el código y no lo encontraba.
+                  // Leer la tarjeta asigna al socio y deja el lector abierto para
+                  // mostrar su saldo EgoCash. Aplicar el saldo es una acción
+                  // explícita del cajero y la autoriza el ERP.
                   onSelectCustomer(customer);
-                  setShowCardReader(false);
                   const points = Number(customer.loyaltyPoints || 0);
                   setSuccessToast(points > 0
-                     ? `${customer.name} · ${points.toLocaleString('es-DO')} pts EGO Club`
+                     ? `${customer.name} · ${points.toLocaleString('es-DO')} EgoCash`
                      : `${customer.name} asignado al ticket`);
+               }}
+               onApplyEgoCash={(customer) => {
+                  onSelectCustomer(customer);
+                  setShowCardReader(false);
+                  setShowLoyaltyRedeemModal(true);
                }}
                onUnknown={() => undefined}
             />
