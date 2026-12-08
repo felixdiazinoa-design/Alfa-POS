@@ -10,35 +10,43 @@ test('el canje aplica la tasa que devuelve el ERP', () => {
   assert.match(service, /redeem_rate \?\? response\.snapshot\?\.redeemRate/);
 
   const modal = read('components/LoyaltyRedeemModal.tsx');
-  // El valor del ticket sale de la tasa reconocida por el ERP, no de la config local.
   assert.match(modal, /value: points \* effectiveRate/);
+});
+
+test('el canje EGO CASH entra como descuento del ticket, no como pago', () => {
+  const shell = read('components/POSInterface.tsx');
+
+  // El descuento se calcula antes de impuestos y totales.
+  assert.match(shell, /const loyaltyDiscountApplied = useMemo/);
+  assert.match(shell, /discountAmount: totalDiscountAmount/);
+  assert.match(shell, /nextCartTotalWithoutTip = grossLineTotal - totalDiscountAmount/);
+
+  // Ya no se crea una línea de pago LOYALTY.
+  assert.match(shell, /const redemptionPayment: PaymentEntry\[\] = \[\];/);
+  assert.doesNotMatch(shell, /methodLabel: 'EGO CASH'/);
+});
+
+test('la venta viaja al ERP con el porcentaje de descuento', () => {
+  const shell = read('components/POSInterface.tsx');
+  assert.match(shell, /discountType: loyaltyDiscountApplied > 0 && discountAmount <= 0/);
+  assert.match(shell, /loyaltyDiscountAmount: loyaltyDiscountApplied > 0 \? loyaltyDiscountApplied : undefined/);
+
+  const contract = read('services/sync/SalePostedContract.ts');
+  assert.match(contract, /discount_percent:/);
+  assert.match(contract, /loyalty_discount_amount/);
+});
+
+test('recibo y modal muestran el descuento EGO CASH', () => {
+  assert.match(read('utils/printer.ts'), /DESCUENTO EGO CASH/);
+  assert.match(read('components/PaymentModal.tsx'), /Descuento EGO CASH/);
+});
+
+test('la guarda de pagos evita guardar una venta cobrada de menos', () => {
+  assert.match(read('components/POSInterface.tsx'), /paidForGuard \+ 0\.01 < payableTotal/);
 });
 
 test('el panel de acciones se cierra con el mismo botón', () => {
   const shell = read('components/POSInterface.tsx');
   assert.match(shell, /setRightSidebarTab\(tab => tab === 'ACTIONS' \? 'CART' : 'ACTIONS'\)/);
   assert.match(shell, /quick-actions-back-to-cart/);
-});
-
-test('el resumen del ticket muestra el canje y el monto a cobrar', () => {
-  const summary = read('components/SupermarketTicketSummary.tsx');
-  assert.match(summary, /Canje EGO CASH/);
-  assert.match(summary, /A cobrar/);
-
-  const shell = read('components/POSInterface.tsx');
-  assert.match(shell, /redemption=\{loyaltyRedemptionApplied\}/);
-  assert.match(shell, /due=\{amountDueNow\}/);
-});
-
-test('el canje viaja como pago EGO CASH y la venta no se guarda si falta', () => {
-  const shell = read('components/POSInterface.tsx');
-  // La línea no monetaria se etiqueta EGO CASH para el recibo y el cierre.
-  assert.match(shell, /methodLabel: 'EGO CASH'/);
-  // Guarda: sin la línea del canje no se guarda la venta.
-  assert.match(shell, /El canje EGO CASH no se registró como forma de pago/);
-  assert.match(shell, /paidForGuard \+ 0\.01 < payableTotal/);
-
-  const modal = read('components/PaymentModal.tsx');
-  assert.match(modal, /EGO CASH aplicado/);
-  assert.match(modal, /egoCashApplied = 0/);
 });

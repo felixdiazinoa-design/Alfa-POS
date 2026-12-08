@@ -173,6 +173,18 @@ export const buildSalePostedSummary = (transaction: Transaction | UnknownRecord)
         tax_amount: numberOrZero(record.taxAmount ?? record.tax_amount),
         net_amount: numberOrZero(record.netAmount ?? record.net_amount),
         discount_amount: numberOrZero(record.discountAmount ?? record.discount_amount),
+        discount_percent: (() => {
+            const discount = numberOrZero(record.discountAmount ?? record.discount_amount);
+            const gross = numberOrZero(record.total) + discount;
+            return gross > 0 ? Number(((discount / gross) * 100).toFixed(4)) : 0;
+        })(),
+        discount_type: firstString(record.discountType, record.discount_type) || undefined,
+        discount_value: hasValue(record.discountValue ?? record.discount_value)
+            ? numberOrZero(record.discountValue ?? record.discount_value)
+            : undefined,
+        loyalty_discount_amount: hasValue(record.loyaltyDiscountAmount ?? record.loyalty_discount_amount)
+            ? numberOrZero(record.loyaltyDiscountAmount ?? record.loyalty_discount_amount)
+            : undefined,
         service_type: firstString(record.serviceType, record.service_type).toUpperCase() || undefined,
         service_charge_amount: hasValue(record.serviceChargeAmount ?? record.service_charge_amount)
             ? numberOrZero(record.serviceChargeAmount ?? record.service_charge_amount)

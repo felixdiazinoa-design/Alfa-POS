@@ -1930,6 +1930,8 @@ export interface Transaction {
    * El saldo es el que devolvió el ERP; el POS no lo calcula ni lo descuenta por su cuenta.
    */
   loyaltyRedemption?: LoyaltyRedemption;
+  /** Parte del descuento del ticket que corresponde al canje EGO CASH. */
+  loyaltyDiscountAmount?: number;
 
   // Accounts Receivable (CxC)
   dueDate?: string;         // ISO Date

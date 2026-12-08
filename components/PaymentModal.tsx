@@ -1505,7 +1505,7 @@ const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, egoCashApplie
                   )}
                   {egoCashApplied > 0 && (
                      <div className="mb-2 flex items-center justify-between rounded-lg bg-emerald-50 px-3 py-2">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-emerald-700">EGO CASH aplicado</span>
+                        <span className="text-[10px] font-black uppercase tracking-widest text-emerald-700">Descuento EGO CASH</span>
                         <span className="text-sm font-black tabular-nums text-emerald-700">
                            -{currencySymbol}{egoCashApplied.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                         </span>
