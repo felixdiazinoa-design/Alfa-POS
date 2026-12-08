@@ -17,6 +17,7 @@ import { permissionService } from './PermissionService';
 import { isNativeAndroidRuntime, normalizeErpBaseUrl, normalizeErpSyncApiBase, resolveErpSyncApiBase } from '../../utils/erpBaseUrl';
 import { realtimeNotificationService } from './RealtimeNotificationService';
 import { productImageCacheService } from './ProductImageCacheService';
+import { mapCustomersFromErp } from '../../utils/egoClub';
 import { masterDataImageCacheService, type ImageBackedCollection } from './MasterDataImageCacheService';
 import {
     explicitlyRemovesPosUser,
@@ -1123,7 +1124,10 @@ class SyncManager {
             forceRemoteFetch: true,
             forceFullCatalog: needsFullRoster,
             requestTimeoutMs: 8_000,
-            masterScopes: ['pos_users', 'users', 'pos_roles', 'roles'],
+            // `customers` viaja en el arranque: es la única forma de que las tarjetas
+            // EGO CASH emitidas en el ERP lleguen a la caja sin esperar un cambio de
+            // manifiesto que puede no marcarse.
+            masterScopes: ['pos_users', 'users', 'pos_roles', 'roles', 'customers'],
             resolvedScopes: ['identity', 'role'],
             supplementalMode: 'skip',
             deferDuringSale: options?.deferDuringSale,
@@ -4021,9 +4025,38 @@ class SyncManager {
             : [];
     }
 
+    /**
+     * Aplica los clientes del snapshot del ERP.
+     *
+     * El snapshot es la única vía por la que llegan las tarjetas EGO CASH del
+     * socio (`cards`); sin esta ingesta la caja conserva la lista local y el
+     * lector responde "Tarjeta no encontrada" aunque el ERP ya la publique.
+     * Es un upsert: los clientes creados en esta caja (sin id del ERP) se
+     * conservan y los campos locales que el ERP no envía no se pierden.
+     */
+    private async applySnapshotCustomers(rows: unknown[]): Promise<number> {
+        const incoming = mapCustomersFromErp(rows).filter((customer) => customer?.id);
+        if (incoming.length === 0) return 0;
+
+        const persisted = ((await db.get('customers')) as Customer[]) || [];
+        const byId = new Map<string, Customer>();
+        for (const customer of persisted) {
+            if (customer?.id) byId.set(String(customer.id), customer);
+        }
+        for (const customer of incoming) {
+            const id = String(customer.id);
+            const current = byId.get(id);
+            byId.set(id, current ? { ...current, ...customer } : customer);
+        }
+
+        await db.save('customers', [...byId.values()]);
+        window.dispatchEvent(new CustomEvent('customersUpdated'));
+        return incoming.length;
+    }
+
     private collectSnapshotMasterRows(
         snapshot: unknown,
-        keys: Array<'users' | 'pos_users' | 'roles' | 'pos_roles'>
+        keys: Array<'users' | 'pos_users' | 'roles' | 'pos_roles' | 'customers'>
     ): unknown[] | null {
         let found = false;
         const rows: unknown[] = [];
@@ -4561,6 +4594,7 @@ class SyncManager {
         productGroups: number;
         purchaseOrders: number;
         transfers: number;
+        customers: number;
     }> {
         const startedAt = posCatalogDebugNow();
         const results = {
@@ -4570,6 +4604,7 @@ class SyncManager {
             productGroups: 0,
             purchaseOrders: 0,
             transfers: 0,
+            customers: 0,
         };
 
         const catalogClassificationResults = await this.applyTerminalCatalogClassifications(snapshot);
@@ -4589,6 +4624,11 @@ class SyncManager {
             if (userRows !== null) {
                 results.users = await this.applySnapshotPosUsers(userRows, options?.terminalIds || []);
             }
+        }
+
+        const customerRows = this.collectSnapshotMasterRows(snapshot, ['customers']);
+        if (customerRows !== null) {
+            results.customers = await this.applySnapshotCustomers(customerRows);
         }
 
         const collections: Array<{

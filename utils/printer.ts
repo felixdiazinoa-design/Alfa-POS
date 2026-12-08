@@ -259,7 +259,7 @@ const printTicketInternal = async (transaction: Transaction, config: BusinessCon
         subtotalBeforeDiscount: subtotal,
         discountType: transaction.discountType,
         discountValue: transaction.discountValue,
-        baseLabel: 'DESCUENTO TOTAL',
+        baseLabel: Number(transaction.loyaltyDiscountAmount || 0) > 0 ? 'DESCUENTO EGO CASH' : 'DESCUENTO TOTAL',
     });
     const copies = resolveConfiguredPrintCopies(config, resolveTransactionPrintKind(transaction));
     const qrPayload = String(transaction.displayId || transaction.id || '').trim();
@@ -920,6 +920,8 @@ const printPrecuentaInternal = async (
         discountTotal: number;
         discountType?: 'PERCENT' | 'FIXED';
         discountValue?: number;
+        /** Parte del descuento que corresponde al canje EGO CASH. */
+        loyaltyDiscountAmount?: number;
         taxTotal: number;
         finalTotal: number;
         table?: Table | null;
@@ -938,6 +940,7 @@ const printPrecuentaInternal = async (
         subtotalBeforeDiscount: params.subtotal,
         discountType: params.discountType,
         discountValue: params.discountValue,
+        baseLabel: Number(params.loyaltyDiscountAmount || 0) > 0 ? 'DESCUENTO EGO CASH' : 'DESCUENTO',
     });
 
     const receiptHtml = `

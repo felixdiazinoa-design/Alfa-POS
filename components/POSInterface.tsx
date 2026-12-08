@@ -4544,6 +4544,20 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       [globalDiscount.type, globalDiscount.value, grossLineTotal]
    );
 
+   // El canje EGO CASH entra como DESCUENTO del ticket (no como forma de pago):
+   // el ERP lo recibe con su importe y su porcentaje sobre el bruto.
+   const loyaltyDiscountApplied = useMemo(() => {
+      if (!loyaltyRedemption || !selectedCustomer) return 0;
+      if (loyaltyRedemption.customerId !== selectedCustomer.id) return 0;
+      const grossAfterGlobal = Math.max(0, grossLineTotal - discountAmount);
+      return Math.min(Math.max(0, Number(loyaltyRedemption.value) || 0), grossAfterGlobal);
+   }, [loyaltyRedemption, selectedCustomer, grossLineTotal, discountAmount]);
+
+   const totalDiscountAmount = useMemo(
+      () => Math.min(grossLineTotal, discountAmount + loyaltyDiscountApplied),
+      [grossLineTotal, discountAmount, loyaltyDiscountApplied],
+   );
+
    const tipsConfig = config.tipsConfig;
    const serviceCharge = tipsConfig?.serviceCharge;
    const isRecoveredUberOrder = isUberRecoveredReservation(activeRecoveredReservation);
@@ -4556,13 +4570,13 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    const taxBreakdown = useMemo(() => {
       if (isSelectedCustomerTaxExempt) return [];
       return calculateTaxBreakdownFromItems(processedCart, config, {
-         discountAmount,
+         discountAmount: totalDiscountAmount,
          isTaxIncluded,
          terminalConfig: activeTerminalConfig,
          taxExempt: isSelectedCustomerTaxExempt,
          allowedTaxIds: appliedServiceTaxPolicy.taxIds,
       });
-   }, [processedCart, config, discountAmount, isTaxIncluded, activeTerminalConfig, isSelectedCustomerTaxExempt, appliedServiceTaxPolicy.taxIds]);
+   }, [processedCart, config, totalDiscountAmount, isTaxIncluded, activeTerminalConfig, isSelectedCustomerTaxExempt, appliedServiceTaxPolicy.taxIds]);
 
    const displayTaxBreakdown = useMemo(
       () => consolidateTaxBreakdownForDisplay(taxBreakdown, config.taxes),
@@ -4590,11 +4604,11 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          isRestaurantMode,
          serviceType: effectiveOrderServiceType,
          serviceCharge,
-         grossAfterDiscount: grossLineTotal - discountAmount,
+         grossAfterDiscount: grossLineTotal - totalDiscountAmount,
          guests: activeTable?.guests || 0,
          legalTipPolicy: appliedServiceTaxPolicy.legalTip,
       });
-   }, [isRestaurantMode, serviceCharge, grossLineTotal, discountAmount, activeTable, effectiveOrderServiceType, appliedServiceTaxPolicy.legalTip]);
+   }, [isRestaurantMode, serviceCharge, grossLineTotal, totalDiscountAmount, activeTable, effectiveOrderServiceType, appliedServiceTaxPolicy.legalTip]);
 
    const {
       legalTipRate,
@@ -4606,16 +4620,16 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       const nextLegalTipRate = shouldApplyServiceCharge
          ? Number(appliedServiceTaxPolicy.legalTip?.percentage ?? serviceCharge?.percentage ?? 0) / 100
          : 0;
-      const nextCartTip = (grossLineTotal - discountAmount) * nextLegalTipRate;
+      const nextCartTip = (grossLineTotal - totalDiscountAmount) * nextLegalTipRate;
 
       let nextCartTotalWithoutTip = 0;
       let nextNetSubtotal = 0;
 
       if (isTaxIncluded) {
-         nextCartTotalWithoutTip = grossLineTotal - discountAmount;
+         nextCartTotalWithoutTip = grossLineTotal - totalDiscountAmount;
          nextNetSubtotal = nextCartTotalWithoutTip - cartTax;
       } else {
-         nextNetSubtotal = grossLineTotal - discountAmount;
+         nextNetSubtotal = grossLineTotal - totalDiscountAmount;
          nextCartTotalWithoutTip = nextNetSubtotal + cartTax;
       }
 
@@ -4671,12 +4685,10 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       : nextPaymentFractionPart?.amount ?? cartTotal;
    // Canje EGO Club: cubre parte del ticket y se registra como forma de pago propia.
    // Sólo aplica si el cliente del canje sigue siendo el cliente del ticket.
-   const loyaltyRedemptionApplied = loyaltyRedemption
-      && selectedCustomer
-      && loyaltyRedemption.customerId === selectedCustomer.id
-      ? Math.min(loyaltyRedemption.value, amountBeforeRedemption)
-      : 0;
-   const amountDueNow = Math.max(0, amountBeforeRedemption - loyaltyRedemptionApplied);
+   // El canje ya viene restado en `cartTotal` (es descuento), así que el importe
+   // a cobrar es el total del carrito; no se vuelve a restar.
+   const loyaltyRedemptionApplied = loyaltyDiscountApplied;
+   const amountDueNow = Math.max(0, amountBeforeRedemption);
    useEffect(() => {
       recordCheckoutDiagnostic('CART_RENDER', { items: processedCart, expectedItemCount: cart.length, total: cartTotal,
          tableId: activeTable?.id, orderId: activeTable?.currentOrderId, terminalId: activeTerminalId });
@@ -5753,18 +5765,10 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          const reservationAdvance = Math.round(
             reservationAdvancePayments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0) * 100,
          ) / 100;
-         // Canje EGO Club como forma de pago no monetaria, con su propia línea y motivo,
-         // para que el cierre de caja cuadre contra el total del ticket.
-         const redemptionPayment: PaymentEntry[] = loyaltyRedemptionApplied > 0 && loyaltyRedemption
-            ? [{
-               id: `LOY-${loyaltyRedemption.id.slice(0, 8)}`,
-               method: 'LOYALTY',
-               methodId: 'LOYALTY',
-               methodLabel: `CANJE EGO CLUB (${loyaltyRedemption.points.toLocaleString('es-DO')} pts)`,
-               amount: loyaltyRedemptionApplied,
-               timestamp: new Date(),
-            }]
-            : [];
+         // El canje ya no es una forma de pago: entra como DESCUENTO del ticket
+         // (ver `loyaltyDiscountApplied`). Se conserva `loyaltyRedemption` para el
+         // libro del ERP y para el reporte de puntos usados.
+         const redemptionPayment: PaymentEntry[] = [];
          const paymentsForTransaction = [
             ...payments,
             ...reservationAdvancePayments,
@@ -6028,6 +6032,24 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   : contextualDocumentItems;
                const documentConsignmentFields = getConsignmentTicketFields(documentItems);
                const payableTotal = documentTotal + (voluntaryTip || 0);
+
+               if (!isRefundOnly) {
+                  const paidForGuard = paymentsForTransaction.reduce(
+                     (sum, payment) => sum + Number(payment.amount || 0),
+                     0,
+                  );
+                  // Puede haber vuelto (recibido > total), pero nunca cobrar menos
+                  // de lo que queda después del canje.
+                  if (paidForGuard + 0.01 < payableTotal) {
+                     alert(
+                        `La suma de pagos (${baseCurrency.symbol}${paidForGuard.toFixed(2)}) no cubre el total a cobrar `
+                        + `(${baseCurrency.symbol}${payableTotal.toFixed(2)}). Revise el canje o el efectivo.`,
+                     );
+                     paymentFinalizationInFlightRef.current = false;
+                     return null;
+                  }
+               }
+
                const transactionSettlement = buildTransactionSettlementFields(paymentsForTransaction, payableTotal, baseCurrency.code);
                const salesCommission = !isRefundOnly
                   ? calculateSalesCommission(documentTotal, currentUser)
@@ -6066,9 +6088,16 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   taxAmount: taxAmount,
                   netAmount: netAmount,
                   taxBreakdown: isRefundOnly ? undefined : taxBreakdown,
-                  discountAmount: discountAmount,
-                  discountType: globalDiscount.type,
-                  discountValue: globalDiscount.value,
+                  // El descuento incluye el canje EGO CASH: el ERP lo recibe con
+                  // importe y porcentaje sobre el bruto (1,250 de 7,000 = 17.8571 %).
+                  discountAmount: totalDiscountAmount,
+                  discountType: loyaltyDiscountApplied > 0 && discountAmount <= 0
+                     ? 'PERCENT'
+                     : (discountAmount > 0 ? globalDiscount.type : undefined),
+                  discountValue: loyaltyDiscountApplied > 0 && discountAmount <= 0
+                     ? Number(((loyaltyDiscountApplied / Math.max(1, grossLineTotal)) * 100).toFixed(4))
+                     : (discountAmount > 0 ? globalDiscount.value : undefined),
+                  loyaltyDiscountAmount: loyaltyDiscountApplied > 0 ? loyaltyDiscountApplied : undefined,
                   ...(isRefundOnly ? {} : couponSyncFields),
                   customerSnapshot: customerForCheckout ? {
                      name: customerForCheckout.name,
@@ -6920,7 +6949,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          const printed = await printPrecuenta(config, {
             items: processedCart.filter(item => Number(item.quantity || 0) > 0),
             subtotal: cartSubtotal,
-            discountTotal: discountAmount,
+            discountTotal: totalDiscountAmount,
+            loyaltyDiscountAmount: loyaltyDiscountApplied,
             discountType: globalDiscount.type,
             discountValue: globalDiscount.value,
             taxTotal: cartTax,
@@ -7502,6 +7532,18 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
 
    const renderQuickActionsPanel = () => (
       <div className="animate-in fade-in zoom-in-95 duration-200 mt-2">
+         <button
+            type="button"
+            data-testid="quick-actions-back-to-cart"
+            onClick={() => setRightSidebarTab('CART')}
+            className="mb-3 flex w-full items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left text-sm font-black text-slate-700 shadow-sm transition-all hover:bg-slate-50"
+         >
+            <span className="flex items-center gap-2">
+               <ShoppingBag size={18} className="text-slate-500" />
+               Volver al pedido
+            </span>
+            <ChevronRight size={18} className="text-slate-400" />
+         </button>
          {/* Vendedor del ticket: en la PDA este panel es la entrada principal. */}
          <button
             type="button"
@@ -8324,8 +8366,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   <button
                      type="button"
                      data-testid="mobile-actions-tab-button"
-                     onClick={() => setRightSidebarTab('ACTIONS')}
-                     aria-label="Abrir acciones rápidas"
+                     onClick={() => setRightSidebarTab(tab => tab === 'ACTIONS' ? 'CART' : 'ACTIONS')}
+                     aria-label={rightSidebarTab === 'ACTIONS' ? 'Cerrar acciones rápidas y ver el pedido' : 'Abrir acciones rápidas'}
                      aria-pressed={rightSidebarTab === 'ACTIONS'}
                      className={`group flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition-all duration-200 ${
                         rightSidebarTab === 'ACTIONS'
@@ -9208,6 +9250,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            discount={discountAmount}
                            tax={cartTax}
                            total={cartTotal}
+                           redemption={loyaltyRedemptionApplied}
                            units={cart.reduce((acc, item) => acc + item.quantity, 0)}
                            points={pointsEarned}
                            pendingSync={pendingLoyaltyOps}
@@ -9562,7 +9605,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                onConfirm={handleSplitConfirm}
             />
          )}
-         {showPaymentModal && <UnifiedPaymentModal total={amountDueNow} items={cart} taxAmount={nextPaymentFractionPart && cartTotal > 0 ? cartTax * (amountDueNow / cartTotal) : cartTax} currencySymbol={baseCurrency.symbol} config={config} onClose={() => {
+         {showPaymentModal && <UnifiedPaymentModal egoCashApplied={loyaltyRedemptionApplied} total={amountDueNow} items={cart} taxAmount={nextPaymentFractionPart && cartTotal > 0 ? cartTax * (amountDueNow / cartTotal) : cartTax} currencySymbol={baseCurrency.symbol} config={config} onClose={() => {
             recordCheckoutDiagnostic('PAYMENT_CLOSE');
             setShowPaymentModal(false);
             if (returnToTableMapAfterPayment && onOpenTableMap) {
@@ -9604,7 +9647,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      )));
                      onSelectCustomer({ ...selectedCustomer, loyaltyPoints: balance });
                   }
-                  setSuccessToast(`Canje EGO Club: ${result.points.toLocaleString('es-DO')} pts`);
+                  setSuccessToast(`Canje EGO Club: ${result.points.toLocaleString('es-DO')} pts = ${baseCurrency.symbol}${Number(result.value || 0).toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
                }}
             />
          )}

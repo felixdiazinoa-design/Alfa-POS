@@ -16,9 +16,13 @@ interface Props {
   fiscalLabel?: string | null;
   /** Abre el detalle de envíos al tocar el chip de estado. */
   onOpenSync?: () => void;
+  /** EgoCash canjeado en este ticket (se cobra como medio de pago propio). */
+  redemption?: number;
+  /** Lo que queda por cobrar después del canje. */
+  due?: number;
 }
 
-export default function SupermarketTicketSummary({ symbol, subtotal, discount, tax, total, units, points, pendingSync = 0, erpReachable, fiscalLabel, onOpenSync }: Props) {
+export default function SupermarketTicketSummary({ symbol, subtotal, discount, tax, total, units, points, pendingSync = 0, erpReachable, fiscalLabel, onOpenSync, redemption = 0, due }: Props) {
   // Estado de conexión real del WebView: verde en línea, ámbar/rojo sin red.
   const [isOnline, setIsOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false));
   useEffect(() => {
@@ -76,6 +80,14 @@ export default function SupermarketTicketSummary({ symbol, subtotal, discount, t
           </dd>
         </div>
       )}
+      {redemption > 0 && (
+        <div style={{ flex: '0 0 auto', minWidth: '7.5rem' }} className="text-emerald-700">
+          <dt>Canje EGO CASH</dt>
+          <dd className="text-[13px] font-bold tabular-nums" style={{ whiteSpace: 'nowrap', marginLeft: 0 }}>
+            -{money(redemption)}
+          </dd>
+        </div>
+      )}
       <div style={{ flex: '0 0 auto', minWidth: '7.5rem' }}>
         <dt>Impuestos</dt>
         <dd
@@ -87,8 +99,17 @@ export default function SupermarketTicketSummary({ symbol, subtotal, discount, t
       </div>
     </dl>
     <div className="border-t border-slate-200 mt-3 pt-3">
-      <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">Total a pagar</p>
-      <p className="supermarket-payable font-black text-slate-900 tabular-nums mt-1">{money(total)}</p>
+      <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">
+        {redemption > 0 && typeof due === 'number' ? 'A cobrar' : 'Total a pagar'}
+      </p>
+      <p className="supermarket-payable font-black text-slate-900 tabular-nums mt-1">
+        {money(redemption > 0 && typeof due === 'number' ? due : total)}
+      </p>
+      {redemption > 0 && (
+        <p className="text-[10px] font-bold text-slate-400 tabular-nums">
+          Total {money(total)} · Canje EGO CASH -{money(redemption)}
+        </p>
+      )}
       {/* Estado de conexión al pie del recuadro, en la esquina inferior derecha. */}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
         <button

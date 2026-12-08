@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AlertCircle, Coins, Loader2, X } from 'lucide-react';
 import type { BusinessConfig, Customer } from '../types';
-import { calculateRedemptionBounds, getTierLabel, pointsToCurrency } from '../utils/egoClub';
+import { calculateRedemptionBounds, getRedeemRate, getTierLabel, pointsToCurrency } from '../utils/egoClub';
 import { getLoyaltyChannelStatus, redeemPoints } from '../services/loyalty/LoyaltyService';
 
 interface LoyaltyRedeemModalProps {
@@ -99,9 +99,13 @@ const LoyaltyRedeemModal: React.FC<LoyaltyRedeemModalProps> = ({
                 return;
             }
 
+            // La tasa del ERP manda: si la config local no la trae, el ticket igual
+            // queda descontado por el valor que el ERP acaba de reconocer.
+            const erpRate = Number(result.redeemRate);
+            const effectiveRate = Number.isFinite(erpRate) && erpRate > 0 ? erpRate : getRedeemRate(config);
             onRedeemed({
                 points,
-                value,
+                value: points * effectiveRate,
                 balanceAfter: result.balance,
                 reason: reason.trim() || 'Canje EGO Club',
             });
