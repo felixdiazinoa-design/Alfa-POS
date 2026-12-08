@@ -1,10 +1,12 @@
 
 import React, { useState, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Delete, KeyRound, Lock, User, UserCircle, Globe, ChevronDown, Fingerprint } from 'lucide-react';
+import { Delete, Fingerprint, User as UserIcon } from 'lucide-react';
 import { User as UserType, TerminalConfig } from '../types';
 import { biometricService } from '../services/BiometricAuthService';
 import AccessibilityToggle from './AccessibilityToggle';
+import AlfaBrandMark from './AlfaBrandMark';
+import './LoginScreen.css';
 import {
   beginPosInteraction,
   expectInteractionRender,
@@ -291,160 +293,151 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, subVertical, availab
     setError(false);
   };
 
+  const terminalLabel = config.terminalName || config.stationNumber || 'POS-001';
+
   return (
-    <div className="min-h-screen bg-gray-900 flex items-start sm:items-center justify-center px-3 pt-4 pb-6 sm:p-6 relative overflow-x-hidden overflow-y-auto">
-      {/* Background decoration */}
-      <div className="absolute top-0 left-0 w-full h-full opacity-10 pointer-events-none">
-        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-blue-500 rounded-full blur-[100px]"></div>
-        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-purple-500 rounded-full blur-[100px]"></div>
+    <div className="login-alfa-screen">
+      <div className="login-alfa-toggle">
+        <AccessibilityToggle showLabel={false} className="login-alfa-toggle-button" />
       </div>
 
-      <div className="absolute top-3 right-3 z-50 sm:hidden">
-        <AccessibilityToggle showLabel={false} className="p-2.5 rounded-xl shadow-lg" />
-      </div>
-      <div className="absolute top-4 right-4 z-50 hidden sm:block">
-        <AccessibilityToggle />
-      </div>
+      <section className={`login-alfa-card ${error ? 'is-error' : ''}`} aria-label="Acceso de sistema">
+        <header className="login-alfa-header">
+          <AlfaBrandMark className="login-alfa-logo" tone="on-light" />
+          <h1 className="login-alfa-wordmark">
+            <span className="login-alfa-wordmark-alfa">ALFA</span>
+            <span className="login-alfa-wordmark-pos">-POS</span>
+          </h1>
+          <p className="login-alfa-subtitle">
+            Acceso de sistema{subVertical ? ` · ${subVertical}` : ''}
+          </p>
+        </header>
 
-      <div className="max-w-md w-full bg-gray-800/80 backdrop-blur-md rounded-[2rem] sm:rounded-3xl border border-gray-700 shadow-2xl px-5 py-6 sm:p-8 z-10 flex flex-col relative my-2 sm:my-0 min-h-[calc(100vh-1.5rem)] sm:min-h-0">
-
-        <div className="text-center mb-4 sm:mb-6">
-          <div className="bg-gray-700/50 w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center mx-auto mb-3 shadow-inner">
-            <Lock className="text-blue-400" size={24} />
-          </div>
-          <h1 className="text-2xl sm:text-xl font-bold text-white mb-1">Acceso de Sistema</h1>
-          <p className="text-gray-400 text-xs sm:text-xs mb-4">{subVertical}</p>
-
-          {/* User Selection Grid */}
-          <div className="grid grid-cols-3 gap-2.5 sm:gap-3 mb-4 sm:mb-6">
+        <div className="login-alfa-body">
+          {/* Operadores: tarjetas blancas sobre papel; la activa va en teal. */}
+          <div className="login-alfa-users" role="group" aria-label="Seleccione el operador">
             {availableUsers.map(u => (
               <button
                 key={u.id}
+                type="button"
                 onClick={() => handleUserClick(u)}
-                className={`flex flex-col items-center p-2.5 sm:p-3 rounded-xl sm:rounded-2xl transition-all border-2 ${selectedUser?.id === u.id
-                  ? 'bg-blue-600/20 border-blue-500 scale-105'
-                  : 'bg-gray-700/30 border-transparent hover:bg-gray-700/50'
-                  }`}
+                className={`login-alfa-user ${selectedUser?.id === u.id ? 'is-active' : ''}`}
+                aria-pressed={selectedUser?.id === u.id}
               >
-                <div className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full flex items-center justify-center text-sm font-bold mb-2 shadow-lg ${selectedUser?.id === u.id ? 'bg-blue-500 text-white' : 'bg-gray-600 text-gray-300'}`}>
-                  {u.photo ? <img src={u.photo} className="w-full h-full rounded-full object-cover" /> : u.name.charAt(0)}
-                </div>
-                <span className="text-[10px] font-bold text-gray-300 truncate w-full text-center">{u.name.split(' ')[0]}</span>
+                <span className="login-alfa-user-avatar">
+                  {u.photo
+                    ? <img src={u.photo} alt="" />
+                    : <UserIcon size={22} strokeWidth={1.7} aria-hidden="true" />}
+                </span>
+                <span className="login-alfa-user-name">{u.name.split(' ')[0]}</span>
               </button>
             ))}
           </div>
 
-          {selectedUser && (
-            <div className="animate-in fade-in slide-in-from-top-2">
-              <p className="text-blue-400 text-sm font-bold mb-4">Ingresa PIN para {selectedUser.name}</p>
+          {/* PIN: input invisible para teclado físico + cuatro marcas. */}
+          <div
+            className="login-alfa-pin"
+            onClick={suppressNativeSoftKeyboardForPin ? undefined : focusPinInput}
+          >
+            <input
+              ref={pinInputRef}
+              type={suppressNativeSoftKeyboardForPin ? 'text' : 'tel'}
+              inputMode={suppressNativeSoftKeyboardForPin ? 'none' : 'numeric'}
+              pattern={suppressNativeSoftKeyboardForPin ? undefined : '[0-9]*'}
+              readOnly={suppressNativeSoftKeyboardForPin}
+              autoComplete="off"
+              enterKeyHint="done"
+              value={pin}
+              onChange={handlePinInputChange}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' || event.key === 'c' || event.key === 'C') {
+                  event.preventDefault();
+                  handleKeyPress('C');
+                } else if (event.key === 'Enter' && pin.length === 4) {
+                  event.preventDefault();
+                  checkLogin(pin);
+                }
+              }}
+              className="login-alfa-pin-input"
+              aria-label="PIN de acceso"
+            />
+            <div className={`login-alfa-pin-dots ${error ? 'is-error' : ''}`}>
+              {[0, 1, 2, 3].map((i) => (
+                <span
+                  key={i}
+                  className={`login-alfa-pin-dot ${pin.length > i ? 'is-filled' : pin.length === i ? 'is-current' : ''}`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <p className="login-alfa-error" role="alert" aria-live="polite">
+            {error ? 'PIN Incorrecto. Intente nuevamente.' : ''}
+          </p>
+
+          <div className="login-alfa-keypad">
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(num => (
+              <button
+                key={num}
+                type="button"
+                onClick={() => handleKeyPress(num.toString())}
+                className="login-alfa-key"
+              >
+                {num}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => handleKeyPress('C')}
+              className="login-alfa-key is-clear"
+              aria-label="Limpiar PIN"
+            >
+              Limpiar
+            </button>
+            <button
+              type="button"
+              onClick={() => handleKeyPress('0')}
+              className="login-alfa-key"
+            >
+              0
+            </button>
+            <button
+              type="button"
+              onClick={() => handleKeyPress('BACK')}
+              className="login-alfa-key is-back"
+              aria-label="Borrar último dígito"
+            >
+              <Delete size={22} aria-hidden="true" />
+            </button>
+          </div>
+
+          {config.security?.allowBiometrics && isHardwareAvailable && biometricFailCount < 3 && (
+            <div className="login-alfa-bio">
+              <button
+                type="button"
+                onClick={handleBiometricLogin}
+                className={`login-alfa-bio-button ${biometricError ? 'is-error' : ''}`}
+              >
+                <Fingerprint size={16} aria-hidden="true" />
+                <span>
+                  {biometricError
+                    ? `No reconocido (${biometricFailCount}/3)`
+                    : isExternalReaderListening
+                      ? 'Lector listo: coloque el dedo'
+                      : 'Login con huella'}
+                </span>
+              </button>
             </div>
           )}
         </div>
 
-        {/* Biometric Icon */}
-        {config.security?.allowBiometrics && isHardwareAvailable && biometricFailCount < 3 && (
-          <div className="flex justify-center mb-5 sm:mb-8">
-            <button
-              onClick={handleBiometricLogin}
-              className={`w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center border-2 transition-all duration-300 ${biometricError
-                ? 'bg-red-500/20 border-red-500 animate-shake'
-                : 'bg-blue-600/20 border-blue-500 hover:bg-blue-600/40 hover:scale-105 active:scale-95'
-                }`}
-            >
-              <Fingerprint size={34} className={`text-white ${biometricError ? 'text-red-400' : 'text-blue-400'}`} />
-            </button>
-            {biometricError && (
-              <div className="absolute mt-24 text-red-400 text-xs font-bold animate-in fade-in">
-                No reconocido ({biometricFailCount}/3)
-              </div>
-            )}
-            {isExternalReaderListening && !biometricError && (
-              <div className="absolute mt-24 text-blue-300 text-xs font-bold animate-in fade-in">
-                Lector listo: coloque el dedo
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* PIN Display */}
-        <div className="mb-5 sm:mb-8 relative" onClick={suppressNativeSoftKeyboardForPin ? undefined : focusPinInput}>
-          <input
-            ref={pinInputRef}
-            type={suppressNativeSoftKeyboardForPin ? 'text' : 'tel'}
-            inputMode={suppressNativeSoftKeyboardForPin ? 'none' : 'numeric'}
-            pattern={suppressNativeSoftKeyboardForPin ? undefined : '[0-9]*'}
-            readOnly={suppressNativeSoftKeyboardForPin}
-            autoComplete="off"
-            enterKeyHint="done"
-            value={pin}
-            onChange={handlePinInputChange}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' || event.key === 'c' || event.key === 'C') {
-                event.preventDefault();
-                handleKeyPress('C');
-              } else if (event.key === 'Enter' && pin.length === 4) {
-                event.preventDefault();
-                checkLogin(pin);
-              }
-            }}
-            className="absolute inset-x-0 top-0 z-10 h-12 w-full cursor-text opacity-0"
-            aria-label="PIN de acceso"
-          />
-          <div className={`flex justify-center gap-3 sm:gap-4 transition-all duration-300 ${error ? 'animate-shake' : ''}`}>
-            {[0, 1, 2, 3].map((i) => (
-              <div
-                key={i}
-                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full transition-all duration-200 ${pin.length > i
-                  ? error ? 'bg-red-500 scale-125' : 'bg-blue-500 scale-110'
-                  : 'bg-gray-600'
-                  }`}
-              />
-            ))}
-          </div>
-          {error && (
-            <p className="text-center text-red-500 text-xs mt-4 font-semibold animate-in fade-in">
-              PIN Incorrecto. Intente nuevamente.
-            </p>
-          )}
-        </div>
-
-        {/* Keypad */}
-        <div className="grid grid-cols-3 gap-3 sm:gap-4 mb-5 sm:mb-6">
-          {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(num => (
-            <button
-              key={num}
-              onClick={() => handleKeyPress(num.toString())}
-              className="h-14 sm:h-16 rounded-xl sm:rounded-2xl bg-gray-700 hover:bg-gray-600 active:bg-blue-600 text-white text-xl sm:text-2xl font-semibold shadow-md transition-all active:scale-95 border-b-4 border-gray-900 active:border-b-0 active:translate-y-1"
-            >
-              {num}
-            </button>
-          ))}
-          <button
-            onClick={() => handleKeyPress('C')}
-            className="h-14 sm:h-16 rounded-xl sm:rounded-2xl bg-gray-700/50 hover:bg-gray-600/50 text-red-400 font-bold transition-all border-b-4 border-transparent active:border-b-0 active:translate-y-1"
-          >
-            C
-          </button>
-          <button
-            onClick={() => handleKeyPress('0')}
-            className="h-14 sm:h-16 rounded-xl sm:rounded-2xl bg-gray-700 hover:bg-gray-600 active:bg-blue-600 text-white text-xl sm:text-2xl font-semibold shadow-md transition-all active:scale-95 border-b-4 border-gray-900 active:border-b-0 active:translate-y-1"
-          >
-            0
-          </button>
-          <button
-            onClick={() => handleKeyPress('BACK')}
-            className="h-14 sm:h-16 rounded-xl sm:rounded-2xl bg-gray-700/50 hover:bg-gray-600/50 text-gray-300 flex items-center justify-center transition-all border-b-4 border-transparent active:border-b-0 active:translate-y-1"
-          >
-            <Delete size={24} />
-          </button>
-        </div>
-
-        <div className="text-center text-gray-300/85 text-xs mt-auto pt-2">
-          <p>Terminal ID: POS-001</p>
-          {buildVersion && <p className="mt-1 text-blue-200 font-semibold">Versión: {buildVersion}</p>}
-        </div>
-
-      </div>
+        <footer className="login-alfa-footer">
+          <span>Terminal <b>{terminalLabel}</b></span>
+          {buildVersion ? (
+            <span className="login-alfa-footer-version"><b>{buildVersion}</b></span>
+          ) : null}
+        </footer>
+      </section>
     </div>
   );
 };

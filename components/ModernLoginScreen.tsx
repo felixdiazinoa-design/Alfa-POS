@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { Delete, Lock, Fingerprint, User as UserIcon } from 'lucide-react';
 import { User as UserType, TerminalConfig } from '../types';
 import { biometricService } from '../services/BiometricAuthService';
+import AlfaBrandMark from './AlfaBrandMark';
 import './ModernLoginScreen.css';
 import {
   beginPosInteraction,
@@ -313,12 +314,7 @@ const ModernLoginScreen: React.FC<ModernLoginScreenProps> = ({
     <div className="modern-login-container">
       <aside className="modern-login-brand">
         <div className="alfa-brand-top">
-          <svg className="alfa-brand-mark" viewBox="0 0 64 64" aria-label="ALFA">
-            <path fill="#F4F7F6" d="M7 52 26.5 12 35 29.2 23.8 52Z" />
-            <path fill="#00A7A0" d="M29.8 8H43l14 29.3-16.4-5.8Z" />
-            <path fill="#B8E336" d="m38.8 35 16.8 6L61 52H46.7Z" />
-            <path fill="#132124" d="m28.4 33.4 6.2 12.7L31.7 52h-8Z" />
-          </svg>
+          <AlfaBrandMark className="alfa-brand-mark" tone="on-dark" />
           <div className="modern-login-brand-wordmark">
             <span className="modern-login-brand-mark">ALFA</span>
             <span className="modern-login-brand-pos">-POS</span>

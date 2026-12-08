@@ -1,0 +1,409 @@
+/* ==========================================================================
+   Login ALFA-POS · variante móvil "tarjeta centrada" (docs/design/login-b).
+   Se usa cuando el terminal trabaja en vertical (teléfono, PDA, tablet de caja
+   pequeña). Comparte la misma línea gráfica que el login horizontal
+   (ModernLoginScreen.css): papel, tinta, teal de acción y lima de estado.
+   ========================================================================== */
+
+.login-alfa-screen {
+  --alfa-ink: #132124;
+  --alfa-teal: #00a7a0;
+  --alfa-teal-strong: #00877f;
+  --alfa-lime: #b8e336;
+  --alfa-paper: #f4f7f6;
+  --alfa-line: #e1e9e8;
+  --alfa-muted: #6c7f80;
+  --alfa-danger: #c0392b;
+  --alfa-font: "Sora", "Inter", -apple-system, "Helvetica Neue", Arial, sans-serif;
+
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  box-sizing: border-box;
+  padding:
+    calc(14px + env(safe-area-inset-top))
+    calc(14px + env(safe-area-inset-right))
+    calc(14px + env(safe-area-inset-bottom))
+    calc(14px + env(safe-area-inset-left));
+  overflow-x: hidden;
+  overflow-y: auto;
+  font-family: var(--alfa-font);
+  color: var(--alfa-ink);
+  background-color: var(--alfa-paper);
+  background-image:
+    radial-gradient(120% 78% at 12% 0%, #e7f7f6 0%, rgba(231, 247, 246, 0) 58%),
+    radial-gradient(90% 70% at 100% 100%, rgba(184, 227, 54, 0.16) 0%, rgba(184, 227, 54, 0) 62%);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* El conmutador de alto contraste flota sobre el papel, no sobre la tarjeta. */
+.login-alfa-toggle {
+  position: absolute;
+  top: calc(10px + env(safe-area-inset-top));
+  right: calc(10px + env(safe-area-inset-right));
+  z-index: 5;
+}
+
+.login-alfa-toggle .login-alfa-toggle-button {
+  padding: 9px;
+  border-radius: 12px;
+  border: 1px solid var(--alfa-line);
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--alfa-muted);
+  box-shadow: 0 6px 18px -12px rgba(19, 33, 36, 0.55);
+}
+
+/* ---------- tarjeta ---------- */
+.login-alfa-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 460px;
+  margin: auto;
+  overflow: hidden;
+  border: 1px solid var(--alfa-line);
+  border-radius: 1.6rem;
+  background: #ffffff;
+  box-shadow: 0 26px 60px -34px rgba(19, 33, 36, 0.65);
+}
+
+.login-alfa-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 1.4rem 1.1rem 0;
+}
+
+.login-alfa-logo {
+  width: clamp(34px, 9vw, 44px);
+  height: clamp(34px, 9vw, 44px);
+  margin-bottom: 0.5rem;
+}
+
+.login-alfa-wordmark {
+  display: inline-flex;
+  align-items: baseline;
+  margin: 0;
+  font-size: clamp(1.5rem, 6.6vw, 1.8rem);
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  line-height: 1;
+}
+
+.login-alfa-wordmark-alfa {
+  color: var(--alfa-ink);
+}
+
+.login-alfa-wordmark-pos {
+  color: var(--alfa-teal);
+}
+
+.login-alfa-subtitle {
+  margin: 0.45rem 0 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--alfa-muted);
+  text-align: center;
+}
+
+/* ---------- cuerpo ---------- */
+.login-alfa-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 1rem 1.05rem 1.1rem;
+}
+
+/* operadores */
+.login-alfa-users {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  gap: 0.6rem;
+}
+
+.login-alfa-user {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 4.6rem;
+  padding: 0.6rem 0.5rem;
+  border: 1.5px solid var(--alfa-line);
+  border-radius: 0.95rem;
+  background: #ffffff;
+  color: var(--alfa-ink);
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+
+.login-alfa-user:active {
+  transform: scale(0.98);
+}
+
+.login-alfa-user.is-active {
+  border-color: var(--alfa-teal);
+  background: #f0fbfa;
+  box-shadow: 0 10px 26px -20px rgba(0, 167, 160, 0.95);
+}
+
+.login-alfa-user-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 0.7rem;
+  background: var(--alfa-paper);
+  color: var(--alfa-muted);
+  overflow: hidden;
+}
+
+.login-alfa-user.is-active .login-alfa-user-avatar {
+  background: var(--alfa-teal);
+  color: #ffffff;
+}
+
+.login-alfa-user-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.login-alfa-user-name {
+  max-width: 100%;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.login-alfa-user.is-active .login-alfa-user-name {
+  color: var(--alfa-teal-strong);
+}
+
+/* pin */
+.login-alfa-pin {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0;
+}
+
+.login-alfa-pin-input {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  border: none;
+  outline: none;
+  opacity: 0;
+  cursor: text;
+}
+
+.login-alfa-pin-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.8rem;
+}
+
+.login-alfa-pin-dot {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  background: #cfdbda;
+  transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+}
+
+.login-alfa-pin-dot.is-filled {
+  background: var(--alfa-ink);
+  transform: scale(1.08);
+}
+
+.login-alfa-pin-dot.is-current {
+  background: #ffffff;
+  border: 2.5px solid var(--alfa-teal);
+}
+
+.login-alfa-pin-dots.is-error .login-alfa-pin-dot {
+  background: var(--alfa-danger);
+  border-color: transparent;
+}
+
+.login-alfa-error {
+  min-height: 1rem;
+  margin: -0.35rem 0 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--alfa-danger);
+  text-align: center;
+}
+
+/* teclado */
+.login-alfa-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.login-alfa-key {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: clamp(3.2rem, 9.4vh, 4rem);
+  border: 1.5px solid var(--alfa-line);
+  border-radius: 1rem;
+  background: #ffffff;
+  color: var(--alfa-ink);
+  font-family: inherit;
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
+}
+
+.login-alfa-key:active {
+  background: #f0fbfa;
+  border-color: #9fd9d5;
+  transform: scale(0.98);
+}
+
+.login-alfa-key.is-clear {
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--alfa-muted);
+}
+
+.login-alfa-key.is-clear:active {
+  color: var(--alfa-ink);
+}
+
+.login-alfa-key.is-back {
+  color: var(--alfa-muted);
+}
+
+/* biometría */
+.login-alfa-bio {
+  display: flex;
+  justify-content: center;
+}
+
+.login-alfa-bio-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.8rem;
+  border: 1px solid transparent;
+  border-radius: 0.8rem;
+  background: transparent;
+  color: var(--alfa-teal-strong);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.login-alfa-bio-button:active {
+  background: #f0fbfa;
+}
+
+.login-alfa-bio-button.is-error {
+  color: var(--alfa-danger);
+}
+
+/* ---------- pie de estado ---------- */
+.login-alfa-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding:
+    0.72rem 1.05rem
+    calc(0.72rem + env(safe-area-inset-bottom));
+  background: var(--alfa-ink);
+  color: rgba(244, 247, 246, 0.55);
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.login-alfa-footer b {
+  color: #f4f7f6;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+.login-alfa-footer-version {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- estados ---------- */
+.login-alfa-card.is-error .login-alfa-pin-dots {
+  animation: login-alfa-shake 0.35s ease-in-out;
+}
+
+@keyframes login-alfa-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-6px);
+  }
+  75% {
+    transform: translateX(6px);
+  }
+}
+
+/* La tarjeta centrada deja de tener sentido cuando el alto es muy corto
+   (teclado en pantalla, ventana pequeña): el contenido hace scroll. */
+@media (max-height: 620px) {
+  .login-alfa-screen {
+    align-items: flex-start;
+  }
+
+  .login-alfa-key {
+    height: 3rem;
+  }
+}
+
+@media (min-width: 720px) {
+  .login-alfa-card {
+    max-width: 480px;
+  }
+
+  .login-alfa-key {
+    font-size: 1.55rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-alfa-card.is-error .login-alfa-pin-dots {
+    animation: none;
+  }
+}
+
+/* El modo de alto contraste global pinta los bordes en negro; el pie oscuro
+   mantiene su contraste propio para que terminal y versión sigan legibles. */
+.high-contrast-mode .login-alfa-footer {
+  border-top: 2px solid #000000;
+}
