@@ -24,6 +24,16 @@ export interface CardIdentity {
 
 const EGO_CLUB_PREFIX = /^EGOCLUB:/i;
 
+/**
+ * Normaliza un código de tarjeta para compararlo.
+ *
+ * El QR del ERP imprime el número con guiones (`EGO-4821-9930`), pero el mismo
+ * número puede llegar dictado con espacios, puntos o en minúsculas. Se comparan
+ * sólo letras y dígitos: el formato visible no debe impedir encontrar al socio.
+ */
+const normalizeCardCode = (value: unknown): string =>
+    String(value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
 /** Payload legible de la tarjeta digital. */
 export interface EgoClubQrData {
     card?: string;
@@ -85,14 +95,15 @@ export const identifyCard = (rawValue: string, customers: Customer[] = []): Card
         // Se resuelve el socio aquí para que el lector tenga siempre un id de
         // cliente, venga el QR del formato nuevo o del antiguo.
         const cardNumber = String((typeof json?.card === 'string' ? json.card : (tail || ref)) || '').trim();
+        const targetCode = normalizeCardCode(cardNumber);
         const owner = customers.find((candidate) => {
             const numbers = [
                 ...(candidate.cards || []).map(entry => String(entry.cardNumber || '')),
                 String(candidate.loyalty?.cardNumber || ''),
                 ...((candidate as unknown as { metadata?: { loyaltyCards?: Array<{ cardNumber?: string }> } })
                     .metadata?.loyaltyCards || []).map(entry => String(entry?.cardNumber || '')),
-            ].filter(Boolean).map(value => value.toUpperCase());
-            return numbers.includes(cardNumber.toUpperCase()) || String(candidate.id) === ref;
+            ].filter(Boolean).map(normalizeCardCode);
+            return numbers.includes(targetCode) || normalizeCardCode(candidate.id) === normalizeCardCode(ref);
         });
 
         return {
@@ -105,7 +116,7 @@ export const identifyCard = (rawValue: string, customers: Customer[] = []): Card
         };
     }
 
-    const normalized = raw.toUpperCase();
+    const normalized = normalizeCardCode(raw);
     const cardNumbersOf = (candidate: Customer): string[] => {
         const fromCards = (candidate.cards || []).map(entry => String(entry.cardNumber || '')).filter(Boolean);
         const fromLoyalty = String(candidate.loyalty?.cardNumber || '');
@@ -120,21 +131,23 @@ export const identifyCard = (rawValue: string, customers: Customer[] = []): Card
     };
 
     const match = customers.find((candidate) => {
-        if (cardNumbersOf(candidate).some(card => card.toUpperCase() === normalized)) return true;
+        if (cardNumbersOf(candidate).some(card => normalizeCardCode(card) === normalized)) return true;
         return [
             String(candidate.id || ''),
             String(candidate.customerCode || ''),
             String(candidate.taxId || ''),
-        ].some(value => value && value.trim().toUpperCase() === normalized);
+        ].some(value => value && normalizeCardCode(value) === normalized);
     });
 
     if (match) {
+        const matchedCard = cardNumbersOf(match).find(card => normalizeCardCode(card) === normalized);
         return {
             kind: 'CUSTOMER',
             ref: String(match.id),
             raw,
             name: match.name,
             points: Number.isFinite(Number(match.loyaltyPoints)) ? Number(match.loyaltyPoints) : undefined,
+            cardNumber: matchedCard || undefined,
         };
     }
 
