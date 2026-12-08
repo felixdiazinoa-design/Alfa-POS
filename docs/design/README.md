@@ -43,6 +43,13 @@ Tipografía: **Sora** (fallback Inter / system).
   oscuro de estado. Más neutro; útil si la caja es táctil pequeña o se usa en
   modo kiosco.
 
+**Implementación en el APK.** El acceso horizontal usa la propuesta A
+(`components/ModernLoginScreen.tsx` + `ModernLoginScreen.css`) y el acceso
+vertical/móvil usa la propuesta B (`components/LoginScreen.tsx` +
+`LoginScreen.css`), para que ambas orientaciones compartan la misma marca,
+tipografía y paleta. Vista previa del componente móvil real, a 390×844:
+`preview/login-mobile.png` (generada desde `login-mobile.html`).
+
 ### Ventas
 
 - **`ventas-a.html` — Barra oscura + riel de cobro.** Barra superior oscura con
