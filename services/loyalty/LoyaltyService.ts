@@ -402,6 +402,8 @@ export interface RedeemResult {
     points?: number;
     /** Saldo autoritativo devuelto por el ERP. */
     balance?: number;
+    /** Tasa de canje con la que el ERP aplicó el movimiento (1 EgoCash = RD$X). */
+    redeemRate?: number;
     error?: string;
     /** `true` cuando la capacidad no está disponible en esta caja (no es error de red). */
     unavailable?: boolean;
@@ -454,10 +456,13 @@ export const redeemPoints = async (params: {
             return { ok: false, error: String(response.message || response.error || 'El ERP rechazó el canje') };
         }
 
+        const rawRate = response.snapshot?.redeem_rate ?? response.snapshot?.redeemRate;
+        const erpRate = Number(rawRate);
         return {
             ok: true,
             points,
             balance: extractPointsBalance(response.snapshot),
+            redeemRate: Number.isFinite(erpRate) && erpRate > 0 ? erpRate : undefined,
         };
     } catch (error: any) {
         const classified = classifyLoyaltyFailure(error, '/loyalty/redeem');

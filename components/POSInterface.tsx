@@ -7502,6 +7502,18 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
 
    const renderQuickActionsPanel = () => (
       <div className="animate-in fade-in zoom-in-95 duration-200 mt-2">
+         <button
+            type="button"
+            data-testid="quick-actions-back-to-cart"
+            onClick={() => setRightSidebarTab('CART')}
+            className="mb-3 flex w-full items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left text-sm font-black text-slate-700 shadow-sm transition-all hover:bg-slate-50"
+         >
+            <span className="flex items-center gap-2">
+               <ShoppingBag size={18} className="text-slate-500" />
+               Volver al pedido
+            </span>
+            <ChevronRight size={18} className="text-slate-400" />
+         </button>
          {/* Vendedor del ticket: en la PDA este panel es la entrada principal. */}
          <button
             type="button"
@@ -8324,8 +8336,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   <button
                      type="button"
                      data-testid="mobile-actions-tab-button"
-                     onClick={() => setRightSidebarTab('ACTIONS')}
-                     aria-label="Abrir acciones rápidas"
+                     onClick={() => setRightSidebarTab(tab => tab === 'ACTIONS' ? 'CART' : 'ACTIONS')}
+                     aria-label={rightSidebarTab === 'ACTIONS' ? 'Cerrar acciones rápidas y ver el pedido' : 'Abrir acciones rápidas'}
                      aria-pressed={rightSidebarTab === 'ACTIONS'}
                      className={`group flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition-all duration-200 ${
                         rightSidebarTab === 'ACTIONS'
@@ -9604,7 +9616,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      )));
                      onSelectCustomer({ ...selectedCustomer, loyaltyPoints: balance });
                   }
-                  setSuccessToast(`Canje EGO Club: ${result.points.toLocaleString('es-DO')} pts`);
+                  setSuccessToast(`Canje EGO Club: ${result.points.toLocaleString('es-DO')} pts = ${baseCurrency.symbol}${Number(result.value || 0).toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
                }}
             />
          )}
