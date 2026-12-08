@@ -1124,7 +1124,10 @@ class SyncManager {
             forceRemoteFetch: true,
             forceFullCatalog: needsFullRoster,
             requestTimeoutMs: 8_000,
-            masterScopes: ['pos_users', 'users', 'pos_roles', 'roles'],
+            // `customers` viaja en el arranque: es la única forma de que las tarjetas
+            // EGO CASH emitidas en el ERP lleguen a la caja sin esperar un cambio de
+            // manifiesto que puede no marcarse.
+            masterScopes: ['pos_users', 'users', 'pos_roles', 'roles', 'customers'],
             resolvedScopes: ['identity', 'role'],
             supplementalMode: 'skip',
             deferDuringSale: options?.deferDuringSale,

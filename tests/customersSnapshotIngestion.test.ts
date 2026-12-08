@@ -13,6 +13,11 @@ test('la caja aplica los clientes del snapshot del ERP', () => {
   assert.match(source, /this\.collectSnapshotMasterRows\(snapshot, \['customers'\]\)/);
 });
 
+test('el arranque pide los clientes al ERP', () => {
+  const source = syncManager();
+  assert.match(source, /masterScopes: \['pos_users', 'users', 'pos_roles', 'roles', 'customers'\]/);
+});
+
 test('la ingesta de clientes conserva lo local y avisa a la UI', () => {
   const source = syncManager();
 

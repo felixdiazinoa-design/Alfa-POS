@@ -22,6 +22,37 @@ export interface CardIdentity {
     cardNumber?: string;
 }
 
+
+/**
+ * Colapsa un código que el lector entregó repetido.
+ *
+ * Muchos lectores HID escriben el mismo código dos veces (o el operador escanea
+ * y además teclea). `EGO-XXXX-XXXXEGO-XXXX-XXXX` no es una tarjeta: es el mismo
+ * número duplicado, y sin colapsarlo la caja responde "Tarjeta no reconocida".
+ */
+const collapseRepeatedCode = (value: string): string => {
+    const text = value.trim();
+    if (!text) return text;
+
+    // Mismo código separado por espacios ("EGO-XXXX EGO-XXXX").
+    const tokens = text.split(/\s+/).filter(Boolean);
+    if (tokens.length > 1 && tokens.every((token) => token === tokens[0])) {
+        return tokens[0];
+    }
+
+    // Mismo código pegado dos veces ("EGO-XXXXEGO-XXXX").
+    let current = text;
+    for (let guard = 0; guard < 3; guard += 1) {
+        if (current.length < 8 || current.length % 2 !== 0) break;
+        const half = current.length / 2;
+        const left = current.slice(0, half);
+        const right = current.slice(half);
+        if (left.trim() !== right.trim()) break;
+        current = left.trim();
+    }
+    return current;
+};
+
 const EGO_CLUB_PREFIX = /^EGOCLUB:/i;
 
 /**
@@ -82,7 +113,7 @@ export const buildEgoClubQrContent = (customer: Customer): string => {
  * y cualquier código de socio que la caja conozca por id o número de tarjeta.
  */
 export const identifyCard = (rawValue: string, customers: Customer[] = []): CardIdentity => {
-    const raw = String(rawValue || '').trim();
+    const raw = collapseRepeatedCode(String(rawValue || '').trim());
     if (!raw) return { kind: 'UNKNOWN', ref: '', raw };
 
     if (EGO_CLUB_PREFIX.test(raw)) {

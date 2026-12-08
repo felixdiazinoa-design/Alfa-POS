@@ -46,6 +46,20 @@ test('el QR de la tarjeta digital (EGOCLUB) también resuelve al socio', () => {
     assert.equal(identity.cardNumber, 'EGO-4821-9930');
 });
 
+test('colapsa el código que el lector entrega duplicado', () => {
+    for (const raw of [
+        'EGO-4821-9930EGO-4821-9930',
+        'EGO-4821-9930 EGO-4821-9930',
+        'ego-4821-9930ego-4821-9930',
+    ]) {
+        const identity = identifyCard(raw, [customer]);
+        assert.equal(identity.ref, 'cust-1', `no colapsó "${raw}"`);
+    }
+    // El duplicado no debe romper un código que sí existe.
+    const doubled = identifyCard('EGO-4821-9930EGO-4821-9930', [customer]);
+    assert.equal(doubled.kind, 'CUSTOMER');
+});
+
 test('un código ajeno sigue siendo no reconocido', () => {
     assert.equal(identifyCard('99999999999', [customer]).kind, 'UNKNOWN');
 });
