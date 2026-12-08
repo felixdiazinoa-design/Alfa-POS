@@ -98,6 +98,13 @@ const CardReaderModal: React.FC<CardReaderModalProps> = ({
         && Number(ticketTotal) > 0
     );
     const canSubmit = Boolean(value.trim()) && !busy;
+    // Diagnóstico en caja: si la lista de clientes no trae tarjetas, el problema
+    // está en la sincronización (snapshot del ERP), no en el lector.
+    const customersWithCards = customers.filter((entry) => (
+        (entry.cards?.length || 0) > 0
+        || (((entry as unknown as { metadata?: { loyaltyCards?: unknown[] } }).metadata?.loyaltyCards?.length) || 0) > 0
+        || Boolean(entry.loyalty?.cardNumber)
+    )).length;
 
     return (
         <div className="fixed inset-0 z-[135] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
@@ -212,7 +219,12 @@ const CardReaderModal: React.FC<CardReaderModalProps> = ({
                         <p className="mt-3 rounded-xl bg-[#f5fbea] px-3 py-2 text-[12px] font-bold text-[#4c6b12]">{status}</p>
                     )}
                     {error && (
-                        <p className="mt-3 rounded-xl bg-[#fef6f5] px-3 py-2 text-[12px] font-bold text-[#c0392b]">{error}</p>
+                        <div className="mt-3 rounded-xl bg-[#fef6f5] px-3 py-2">
+                            <p className="text-[12px] font-bold text-[#c0392b]">{error}</p>
+                            <p className="mt-0.5 text-[10.5px] font-semibold text-[#b08a87]">
+                                Diagnóstico: {customers.length.toLocaleString('es-DO')} clientes · {customersWithCards.toLocaleString('es-DO')} con tarjeta
+                            </p>
+                        </div>
                     )}
                 </div>
 
