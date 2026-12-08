@@ -5760,7 +5760,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                id: `LOY-${loyaltyRedemption.id.slice(0, 8)}`,
                method: 'LOYALTY',
                methodId: 'LOYALTY',
-               methodLabel: `CANJE EGO CLUB (${loyaltyRedemption.points.toLocaleString('es-DO')} pts)`,
+               methodLabel: 'EGO CASH',
                amount: loyaltyRedemptionApplied,
                timestamp: new Date(),
             }]
@@ -6028,6 +6028,38 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   : contextualDocumentItems;
                const documentConsignmentFields = getConsignmentTicketFields(documentItems);
                const payableTotal = documentTotal + (voluntaryTip || 0);
+
+               // El canje es una forma de pago más: si no quedó registrada, el
+               // efectivo/tarjeta cobraría el total completo y el socio perdería
+               // sus EgoCash de todos modos. Se bloquea antes de guardar la venta.
+               if (!isRefundOnly && loyaltyRedemptionApplied > 0) {
+                  const loyaltyLine = paymentsForTransaction.find(
+                     (payment) => String(payment.method || '').toUpperCase() === 'LOYALTY',
+                  );
+                  if (!loyaltyLine || Math.abs(Number(loyaltyLine.amount || 0) - loyaltyRedemptionApplied) > 0.01) {
+                     alert('El canje EGO CASH no se registró como forma de pago. Vuelva a aplicar el canje antes de cobrar.');
+                     paymentFinalizationInFlightRef.current = false;
+                     return null;
+                  }
+               }
+
+               if (!isRefundOnly) {
+                  const paidForGuard = paymentsForTransaction.reduce(
+                     (sum, payment) => sum + Number(payment.amount || 0),
+                     0,
+                  );
+                  // Puede haber vuelto (recibido > total), pero nunca cobrar menos
+                  // de lo que queda después del canje.
+                  if (paidForGuard + 0.01 < payableTotal) {
+                     alert(
+                        `La suma de pagos (${baseCurrency.symbol}${paidForGuard.toFixed(2)}) no cubre el total a cobrar `
+                        + `(${baseCurrency.symbol}${payableTotal.toFixed(2)}). Revise el canje o el efectivo.`,
+                     );
+                     paymentFinalizationInFlightRef.current = false;
+                     return null;
+                  }
+               }
+
                const transactionSettlement = buildTransactionSettlementFields(paymentsForTransaction, payableTotal, baseCurrency.code);
                const salesCommission = !isRefundOnly
                   ? calculateSalesCommission(documentTotal, currentUser)
@@ -9576,7 +9608,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                onConfirm={handleSplitConfirm}
             />
          )}
-         {showPaymentModal && <UnifiedPaymentModal total={amountDueNow} items={cart} taxAmount={nextPaymentFractionPart && cartTotal > 0 ? cartTax * (amountDueNow / cartTotal) : cartTax} currencySymbol={baseCurrency.symbol} config={config} onClose={() => {
+         {showPaymentModal && <UnifiedPaymentModal egoCashApplied={loyaltyRedemptionApplied} total={amountDueNow} items={cart} taxAmount={nextPaymentFractionPart && cartTotal > 0 ? cartTax * (amountDueNow / cartTotal) : cartTax} currencySymbol={baseCurrency.symbol} config={config} onClose={() => {
             recordCheckoutDiagnostic('PAYMENT_CLOSE');
             setShowPaymentModal(false);
             if (returnToTableMapAfterPayment && onOpenTableMap) {

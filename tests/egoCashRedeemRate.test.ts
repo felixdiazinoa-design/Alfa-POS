@@ -29,3 +29,16 @@ test('el resumen del ticket muestra el canje y el monto a cobrar', () => {
   assert.match(shell, /redemption=\{loyaltyRedemptionApplied\}/);
   assert.match(shell, /due=\{amountDueNow\}/);
 });
+
+test('el canje viaja como pago EGO CASH y la venta no se guarda si falta', () => {
+  const shell = read('components/POSInterface.tsx');
+  // La línea no monetaria se etiqueta EGO CASH para el recibo y el cierre.
+  assert.match(shell, /methodLabel: 'EGO CASH'/);
+  // Guarda: sin la línea del canje no se guarda la venta.
+  assert.match(shell, /El canje EGO CASH no se registró como forma de pago/);
+  assert.match(shell, /paidForGuard \+ 0\.01 < payableTotal/);
+
+  const modal = read('components/PaymentModal.tsx');
+  assert.match(modal, /EGO CASH aplicado/);
+  assert.match(modal, /egoCashApplied = 0/);
+});

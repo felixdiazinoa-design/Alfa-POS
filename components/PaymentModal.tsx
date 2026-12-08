@@ -64,6 +64,8 @@ import { buildReceiptEmailPayload } from '../services/email/receiptEmailPayload'
 
 interface PaymentModalProps {
    total: number;
+   /** EgoCash ya canjeado en este ticket: se cobra como medio de pago propio. */
+   egoCashApplied?: number;
    items: CartItem[]; // Added items prop
    taxAmount?: number;
    currencySymbol: string;
@@ -246,7 +248,7 @@ type GatewayProgressOverlayState = {
 
 import SupervisorAuthModal from './SupervisorAuthModal';
 
-const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, items, taxAmount = 0, currencySymbol, config, onClose, onConfirm, themeColor, customer, isDelinquent, users, isMaster, currentUser, roles, isRestaurantMode, isInstallmentPayment = false }) => {
+const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, egoCashApplied = 0, items, taxAmount = 0, currencySymbol, config, onClose, onConfirm, themeColor, customer, isDelinquent, users, isMaster, currentUser, roles, isRestaurantMode, isInstallmentPayment = false }) => {
    markRenderStart('PAYMENT_MODAL');
    useLayoutEffect(() => markRenderEnd('PAYMENT_MODAL'));
    const [payments, setPayments] = useState<PaymentEntry[]>([]);
@@ -1499,6 +1501,14 @@ const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, items, taxAmo
                   {finalizeError && (
                      <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-600">
                         {finalizeError}
+                     </div>
+                  )}
+                  {egoCashApplied > 0 && (
+                     <div className="mb-2 flex items-center justify-between rounded-lg bg-emerald-50 px-3 py-2">
+                        <span className="text-[10px] font-black uppercase tracking-widest text-emerald-700">EGO CASH aplicado</span>
+                        <span className="text-sm font-black tabular-nums text-emerald-700">
+                           -{currencySymbol}{egoCashApplied.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        </span>
                      </div>
                   )}
                   <div className="flex justify-between items-end mb-3 md:mb-4">
