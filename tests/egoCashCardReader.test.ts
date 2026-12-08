@@ -26,6 +26,18 @@ test('acepta el número dictado con espacios o en minúsculas', () => {
     }
 });
 
+test('resuelve la tarjeta que llega en cards[] del snapshot del ERP', () => {
+    const withCards = {
+        id: 'cust-2',
+        name: 'Luis Socio',
+        loyaltyPoints: 300,
+        cards: [{ type: 'LOYALTY', cardNumber: 'EGO-TSET-HT6N', status: 'ACTIVE' }],
+    } as any;
+    const identity = identifyCard('EGO-TSET-HT6N', [withCards]);
+    assert.equal(identity.ref, 'cust-2');
+    assert.equal(identity.cardNumber, 'EGO-TSET-HT6N');
+});
+
 test('el QR de la tarjeta digital (EGOCLUB) también resuelve al socio', () => {
     const payload = `EGOCLUB:${JSON.stringify({ card: 'EGO-4821-9930', name: 'Ana Pérez', points: 1250 })}|EGO-4821-9930`;
     const identity = identifyCard(payload, [customer]);
