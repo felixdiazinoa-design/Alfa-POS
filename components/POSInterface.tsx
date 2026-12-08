@@ -9220,6 +9220,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            discount={discountAmount}
                            tax={cartTax}
                            total={cartTotal}
+                           redemption={loyaltyRedemptionApplied}
+                           due={amountDueNow}
                            units={cart.reduce((acc, item) => acc + item.quantity, 0)}
                            points={pointsEarned}
                            pendingSync={pendingLoyaltyOps}

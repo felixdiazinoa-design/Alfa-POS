@@ -19,3 +19,13 @@ test('el panel de acciones se cierra con el mismo botón', () => {
   assert.match(shell, /setRightSidebarTab\(tab => tab === 'ACTIONS' \? 'CART' : 'ACTIONS'\)/);
   assert.match(shell, /quick-actions-back-to-cart/);
 });
+
+test('el resumen del ticket muestra el canje y el monto a cobrar', () => {
+  const summary = read('components/SupermarketTicketSummary.tsx');
+  assert.match(summary, /Canje EGO CASH/);
+  assert.match(summary, /A cobrar/);
+
+  const shell = read('components/POSInterface.tsx');
+  assert.match(shell, /redemption=\{loyaltyRedemptionApplied\}/);
+  assert.match(shell, /due=\{amountDueNow\}/);
+});
