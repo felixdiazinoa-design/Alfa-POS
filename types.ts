@@ -225,7 +225,7 @@ export type NCFType = 'B01' | 'B02' | 'B04' | 'B14' | 'B15';
 export type ElectronicNCFType = 'E31' | 'E32' | 'E34' | 'E44' | 'E45';
 export type FiscalDocumentCode = NCFType | ElectronicNCFType;
 export type FiscalMode = 'NONE' | 'LEGACY_B' | 'ECF';
-export type FiscalProviderId = 'NONE' | 'POLARIS' | 'DIGIFACT';
+export type FiscalProviderId = 'NONE' | 'POLARIS' | 'DIGIFACT' | 'NUNEZ';
 export type FiscalProviderEnvironment = 0 | 1 | 2 | 3;
 export type FiscalProviderDeliveryMode = 'LOCAL_DIRECT' | 'DELEGATED_ERP';
 
@@ -1912,6 +1912,10 @@ export interface Transaction {
   fiscalSyncedAt?: string;
   fiscalReferenceId?: string;
   fiscalResponseMessage?: string;
+  fiscalSecurityCode?: string;
+  fiscalQrCode?: string;
+  fiscalPdfBase64?: string;
+  fiscalStatusCode?: number;
   fiscalCorrectionAudit?: FiscalCorrectionAuditEntry[];
   affectedNCF?: string;             // NCF de la factura afectada (para Notas de Crédito B04)
   affectedInvoiceNumber?: string;   // No. de factura afectada (displayId para búsquedas)

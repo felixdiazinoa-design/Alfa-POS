@@ -44,6 +44,17 @@ export const DEFAULT_FISCAL_PROVIDERS: FiscalProviderConfig[] = [
     modificationCode: 2,
     unitCodeGoods: 47,
     unitCodeServices: 43
+  },
+  {
+    id: 'NUNEZ',
+    enabled: true,
+    environment: 0,
+    displayName: 'Nuñez Retail e-CF',
+    deliveryMode: 'DELEGATED_ERP',
+    tipoIngreso: 1,
+    modificationCode: 2,
+    unitCodeGoods: 47,
+    unitCodeServices: 43
   }
 ];
 
@@ -76,10 +87,23 @@ export const normalizeFiscalCredentialKey = (value: unknown): string =>
 
 export const normalizeFiscalProviderId = (value: unknown): FiscalProviderId => {
   const normalized = typeof value === 'string' ? value.trim().toUpperCase() : '';
-  if (normalized === 'POLARIS' || normalized === 'DIGIFACT' || normalized === 'NONE') {
+  if (normalized === 'POLARIS' || normalized === 'DIGIFACT' || normalized === 'NUNEZ' || normalized === 'NONE') {
     return normalized;
   }
   return 'NONE';
+};
+
+export const getFiscalProviderLabel = (providerId?: FiscalProviderId | null): string => {
+  switch (providerId) {
+    case 'NUNEZ':
+      return 'Nuñez Retail e-CF';
+    case 'DIGIFACT':
+      return 'DigiFact';
+    case 'POLARIS':
+      return 'Polaris';
+    default:
+      return 'proveedor fiscal';
+  }
 };
 
 export const normalizeFiscalMode = (value: unknown): FiscalMode => {
@@ -267,7 +291,7 @@ const getTerminalFiscalProviderConfig = (
       ?? fiscal.fiscal_delivery_mode
       ?? fiscal.providerMode
       ?? fiscal.provider_mode
-    ),
+    ) ?? (providerId === 'NUNEZ' ? 'DELEGATED_ERP' : undefined),
     apiBaseUrl: normalizeOptionalString(fiscal.apiBaseUrl ?? fiscal.api_base_url ?? fiscal.baseUrl ?? fiscal.base_url),
     testUrl: normalizeOptionalString(fiscal.testUrl ?? fiscal.test_url),
     issueUrl: normalizeOptionalString(fiscal.issueUrl ?? fiscal.issue_url),

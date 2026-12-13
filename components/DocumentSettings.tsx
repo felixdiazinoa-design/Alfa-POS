@@ -611,9 +611,12 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
       () => fiscalCompliance.providers.find(provider => provider.id === fiscalCompliance.defaultProvider),
       [fiscalCompliance]
    );
-   const isDelegatedDigiFactProvider =
-      fiscalCompliance.defaultProvider === 'DIGIFACT'
-      && selectedFiscalProviderConfig?.deliveryMode === 'DELEGATED_ERP';
+   const isDelegatedErpProvider =
+      fiscalCompliance.defaultProvider === 'NUNEZ'
+      || (
+         fiscalCompliance.defaultProvider === 'DIGIFACT'
+         && selectedFiscalProviderConfig?.deliveryMode === 'DELEGATED_ERP'
+      );
 
    const refreshCredentialMeta = async () => {
       const requestId = ++credentialMetaRequestSeq.current;
@@ -1051,10 +1054,11 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
          return;
       }
 
-      if (isDelegatedDigiFactProvider) {
+      if (isDelegatedErpProvider) {
+         const label = fiscalCompliance.defaultProvider === 'NUNEZ' ? 'Nuñez Retail e-CF' : 'DigiFact';
          setFiscalFeedback({
             kind: 'success',
-            message: 'DigiFact se valida desde ERP > Integraciones e-CF. El POS solo delega la emisión al backend ERP y no guarda token local.'
+            message: `${label} se valida desde ERP > Integraciones e-CF. El POS solo delega la emisión al backend ERP y no guarda token local.`
          });
          return;
       }
@@ -1092,8 +1096,9 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
       const requestContext = getCredentialRequestContext();
       if (!requestContext) return;
 
-      if (requestContext.providerId === 'DIGIFACT' && isDelegatedDigiFactProvider) {
-         setFiscalFeedback({ kind: 'error', message: 'DigiFact no guarda token en el POS. Administra la credencial segura desde ERP > Integraciones e-CF.' });
+      if (isDelegatedErpProvider) {
+         const label = requestContext.providerId === 'NUNEZ' ? 'Nuñez Retail e-CF' : 'DigiFact';
+         setFiscalFeedback({ kind: 'error', message: `${label} no guarda token en el POS. Administra la credencial segura desde ERP > Integraciones e-CF.` });
          return;
       }
 
@@ -1134,8 +1139,9 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
       const requestContext = getCredentialRequestContext();
       if (!requestContext) return;
 
-      if (requestContext.providerId === 'DIGIFACT' && isDelegatedDigiFactProvider) {
-         setFiscalFeedback({ kind: 'error', message: 'DigiFact no guarda token desde el POS. Administra la credencial segura desde ERP > Integraciones e-CF.' });
+      if (isDelegatedErpProvider) {
+         const label = requestContext.providerId === 'NUNEZ' ? 'Nuñez Retail e-CF' : 'DigiFact';
+         setFiscalFeedback({ kind: 'error', message: `${label} no guarda token desde el POS. Administra la credencial segura desde ERP > Integraciones e-CF.` });
          return;
       }
 
@@ -1174,8 +1180,9 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
       const requestContext = getCredentialRequestContext();
       if (!requestContext) return;
 
-      if (requestContext.providerId === 'DIGIFACT' && isDelegatedDigiFactProvider) {
-         setFiscalFeedback({ kind: 'error', message: 'DigiFact no usa credenciales locales en el POS.' });
+      if (isDelegatedErpProvider) {
+         const label = requestContext.providerId === 'NUNEZ' ? 'Nuñez Retail e-CF' : 'DigiFact';
+         setFiscalFeedback({ kind: 'error', message: `${label} no usa credenciales locales en el POS.` });
          return;
       }
 
@@ -1215,8 +1222,9 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
       const requestContext = getCredentialRequestContext();
       if (!requestContext) return;
 
-      if (requestContext.providerId === 'DIGIFACT' && isDelegatedDigiFactProvider) {
-         setFiscalFeedback({ kind: 'error', message: 'DigiFact no administra credenciales desde el POS.' });
+      if (isDelegatedErpProvider) {
+         const label = requestContext.providerId === 'NUNEZ' ? 'Nuñez Retail e-CF' : 'DigiFact';
+         setFiscalFeedback({ kind: 'error', message: `${label} no administra credenciales desde el POS.` });
          return;
       }
 
@@ -1468,10 +1476,20 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
                                  }))}
                                  className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-800"
                               >
-                                 <option value={0}>Ambiente 0</option>
-                                 <option value={1}>Ambiente 1</option>
-                                 <option value={2}>Ambiente 2</option>
-                                 <option value={3}>Ambiente 3</option>
+                                 {fiscalCompliance.defaultProvider === 'NUNEZ' ? (
+                                    <>
+                                       <option value={0}>0 - PreCertificación</option>
+                                       <option value={1}>1 - Certificación</option>
+                                       <option value={2}>2 - Producción</option>
+                                    </>
+                                 ) : (
+                                    <>
+                                       <option value={0}>Ambiente 0</option>
+                                       <option value={1}>Ambiente 1</option>
+                                       <option value={2}>Ambiente 2</option>
+                                       <option value={3}>Ambiente 3</option>
+                                    </>
+                                 )}
                               </select>
                            </div>
 
@@ -1647,13 +1665,13 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
                                     Estos defaults técnicos se envían con la venta al proveedor fiscal activo. Más adelante podremos sobrescribirlos por producto si un cliente necesita un catálogo fiscal más fino.
                                  </p>
                               </div>
-                              {isDelegatedDigiFactProvider ? (
+                              {isDelegatedErpProvider ? (
                                  <div className="md:col-span-4 mt-2 p-5 rounded-[1.75rem] border border-emerald-200 bg-emerald-50 shadow-sm space-y-3">
                                     <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
                                        <div>
                                           <p className="text-[11px] font-black text-emerald-700 uppercase tracking-[0.2em] mb-2">Credencial administrada por ERP</p>
                                           <p className="text-sm font-bold text-emerald-900">
-                                             DigiFact se configura en ERP &gt; Integraciones e-CF. El POS no guarda token ni contraseña; solo usa la referencia de credencial y delega la emisión al backend ERP.
+                                             {fiscalCompliance.defaultProvider === 'NUNEZ' ? 'Nuñez Retail e-CF' : 'DigiFact'} se configura en ERP &gt; Integraciones e-CF. El POS no guarda token ni contraseña; solo usa la referencia de credencial y delega la emisión al backend ERP.
                                           </p>
                                        </div>
                                        <div className="px-3 py-2 rounded-2xl bg-white border border-emerald-200 text-emerald-700 text-xs font-black">

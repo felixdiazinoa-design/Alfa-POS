@@ -27,9 +27,14 @@ export interface FiscalIssueResponse {
     success: boolean;
     providerId: FiscalProviderId;
     environment: number;
-    documentCode: 'E31' | 'E32' | 'E34';
+    documentCode: 'E31' | 'E32' | 'E34' | 'E44' | 'E45' | string;
     providerTransactionId?: string;
     status?: string;
+    statusCode?: number;
+    securityCode?: string;
+    eNCF?: string;
+    qrCode?: string;
+    pdfBase64?: string;
     message: string;
     pending?: boolean;
     raw?: unknown;
@@ -41,6 +46,11 @@ export interface FiscalStatusResponse {
     environment: number;
     providerTransactionId: string;
     status?: string;
+    statusCode?: number;
+    securityCode?: string;
+    eNCF?: string;
+    qrCode?: string;
+    pdfBase64?: string;
     message: string;
     pending?: boolean;
     raw?: unknown;
@@ -1171,6 +1181,83 @@ const requestFiscalJson = async <T extends Record<string, any>>(
     throw lastError || new Error('No se pudo contactar el backend fiscal.');
 };
 
+export const normalizeFiscalProviderResponse = <T extends Record<string, any>>(
+    payload: T,
+    providerId: FiscalProviderId
+): T & {
+    providerTransactionId?: string;
+    securityCode?: string;
+    eNCF?: string;
+    qrCode?: string;
+    pdfBase64?: string;
+    statusCode?: number;
+    status?: string;
+    message?: string;
+    pending?: boolean;
+} => {
+    const raw = (payload?.raw && typeof payload.raw === 'object' ? payload.raw : {}) as Record<string, any>;
+    const rawCodigo = payload?.statusCode ?? payload?.codigo ?? raw?.codigo;
+    const parsedCodigo = Number(rawCodigo);
+    const hasNumericCodigo = rawCodigo !== undefined && rawCodigo !== null && rawCodigo !== '' && Number.isFinite(parsedCodigo);
+    const estado = cleanString(payload?.status ?? payload?.estado ?? raw?.estado);
+    const dgiiMessages = Array.isArray(raw?.mensajesDGII) ? joinProviderMessages(raw.mensajesDGII) : '';
+    const message = cleanString(payload?.message) || dgiiMessages || estado;
+
+    const providerTransactionId =
+        cleanString(payload?.providerTransactionId)
+        || cleanString(payload?.trackId)
+        || cleanString(raw?.trackId)
+        || undefined;
+    const securityCode =
+        cleanString(payload?.securityCode)
+        || cleanString(payload?.codigoSeguridad)
+        || cleanString(raw?.codigoSeguridad)
+        || cleanString(raw?.securityCode)
+        || undefined;
+    const eNCF =
+        cleanString(payload?.eNCF)
+        || cleanString(payload?.encf)
+        || cleanString(raw?.encf)
+        || cleanString(raw?.eNCF)
+        || undefined;
+    const qrCode = cleanString(payload?.qrCode) || cleanString(raw?.qrCode) || undefined;
+    const pdfBase64 = cleanString(payload?.pdfBase64) || cleanString(raw?.pdfBase64) || undefined;
+
+    let success = Boolean(payload?.success);
+    let pending = typeof payload?.pending === 'boolean' ? payload.pending : false;
+
+    if (providerId === 'NUNEZ' && hasNumericCodigo) {
+        // NUNEZ codigo: 1=Aceptado, 2=Rechazado, 3=EnProceso, 4=Aceptado Condicional
+        if (parsedCodigo === 3) {
+            pending = true;
+        } else if (parsedCodigo === 1 || parsedCodigo === 4) {
+            success = true;
+            pending = false;
+        } else if (parsedCodigo === 2) {
+            success = false;
+            pending = false;
+        }
+    }
+
+    if (!pending && (/en\s*proceso|en\s*espera|procesando|pendiente/i.test(estado) || /en\s*proceso|en\s*espera|procesando|pendiente/i.test(message))) {
+        pending = true;
+    }
+
+    return {
+        ...payload,
+        success,
+        pending,
+        ...(estado ? { status: estado } : {}),
+        ...(message ? { message } : {}),
+        ...(providerTransactionId ? { providerTransactionId } : {}),
+        ...(securityCode ? { securityCode } : {}),
+        ...(eNCF ? { eNCF } : {}),
+        ...(qrCode ? { qrCode } : {}),
+        ...(pdfBase64 ? { pdfBase64 } : {}),
+        ...(hasNumericCodigo ? { statusCode: parsedCodigo } : {}),
+    };
+};
+
 export const issueFiscalDocument = async (
     input: IssueFiscalDocumentInput
 ): Promise<FiscalIssueResponse> => {
@@ -1178,16 +1265,22 @@ export const issueFiscalDocument = async (
         throw new Error('Solo se pueden emitir documentos electrónicos con esta ruta.');
     }
 
-    const localCredential = await resolveLocalFiscalCredential(
-        input.providerId,
-        input.companyInfo,
-        input.credentialKey
-    );
+    const isServerManagedProvider = input.providerId === 'NUNEZ';
+    const localCredential = isServerManagedProvider
+        ? null
+        : await resolveLocalFiscalCredential(
+            input.providerId,
+            input.companyInfo,
+            input.credentialKey
+        );
     const isLocalDirectDigiFact = input.providerId === 'DIGIFACT' && Boolean(localCredential?.record.authToken);
     const isDelegatedProvider =
-        input.providerId === 'DIGIFACT'
-        && input.deliveryMode === 'DELEGATED_ERP'
-        && !localCredential?.record.authToken;
+        (isServerManagedProvider && input.deliveryMode !== 'LOCAL_DIRECT')
+        || (
+            input.providerId === 'DIGIFACT'
+            && input.deliveryMode === 'DELEGATED_ERP'
+            && !localCredential?.record.authToken
+        );
 
     if (isLocalDirectDigiFact && isNativeAndroidRuntime() && localCredential?.record.authToken) {
         return issueDirectDigifactDocument(input, localCredential.record.authToken);
@@ -1241,7 +1334,7 @@ export const issueFiscalDocument = async (
         throw new Error(payload?.message || `Error fiscal HTTP ${response.status}`);
     }
 
-    return payload as FiscalIssueResponse;
+    return normalizeFiscalProviderResponse(payload as FiscalIssueResponse, input.providerId);
 };
 
 export const getFiscalDocumentStatus = async (
@@ -1252,12 +1345,18 @@ export const getFiscalDocumentStatus = async (
     credentialKey?: string,
     deliveryMode?: FiscalProviderDeliveryMode
 ): Promise<FiscalStatusResponse> => {
-    const localCredential = await resolveLocalFiscalCredential(providerId, companyInfo, credentialKey);
+    const isServerManagedProvider = providerId === 'NUNEZ';
+    const localCredential = isServerManagedProvider
+        ? null
+        : await resolveLocalFiscalCredential(providerId, companyInfo, credentialKey);
     const isLocalDirectDigiFact = providerId === 'DIGIFACT' && Boolean(localCredential?.record.authToken);
     const isDelegatedProvider =
-        providerId === 'DIGIFACT'
-        && deliveryMode === 'DELEGATED_ERP'
-        && !localCredential?.record.authToken;
+        (isServerManagedProvider && deliveryMode !== 'LOCAL_DIRECT')
+        || (
+            providerId === 'DIGIFACT'
+            && deliveryMode === 'DELEGATED_ERP'
+            && !localCredential?.record.authToken
+        );
     const params = new URLSearchParams({
         providerId,
         environment: String(environment),
@@ -1299,10 +1398,7 @@ export const getFiscalDocumentStatus = async (
         throw new Error(payload?.message || `Error fiscal HTTP ${response.status}`);
     }
 
-    return {
-        ...(payload as FiscalStatusResponse),
-        pending: /en espera|procesando|pendiente/i.test(String((payload as any)?.status || '')) || /en espera|procesando|pendiente/i.test(String((payload as any)?.message || ''))
-    };
+    return normalizeFiscalProviderResponse(payload as FiscalStatusResponse, providerId);
 };
 
 export const testFiscalProviderConnection = async (
@@ -1317,7 +1413,10 @@ export const testFiscalProviderConnection = async (
         statusUrl?: string;
     }
 ) => {
-    const localCredential = await resolveLocalFiscalCredential(providerId, companyInfo, credentialKey);
+    const isServerManagedProvider = providerId === 'NUNEZ';
+    const localCredential = isServerManagedProvider
+        ? null
+        : await resolveLocalFiscalCredential(providerId, companyInfo, credentialKey);
     if (providerId === 'DIGIFACT' && isNativeAndroidRuntime() && localCredential?.record.authToken) {
         const auth = await resolveDirectDigifactAuth(
             {
@@ -1413,7 +1512,8 @@ export const testFiscalProviderConnection = async (
             (status) => buildInvalidFiscalPayload(status, {
                 success: false,
                 message: ''
-            })
+            }),
+            { delegatedToErp: isServerManagedProvider }
         );
 
         const backendLooksUnavailable = !response.ok || /backend fiscal/i.test(String(payload?.message || ''));

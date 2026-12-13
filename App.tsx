@@ -339,6 +339,7 @@ import {
   getEffectiveFiscalComplianceConfig,
   getFiscalDisplayCode,
   getFiscalProviderConfig,
+  getFiscalProviderLabel,
   getProviderEnvironment,
   getDefaultFiscalProvider,
   resolveFiscalProviderEstablishmentCode,
@@ -9470,6 +9471,11 @@ const AppContent: React.FC = () => {
         fiscalSyncError: result.success ? undefined : result.message,
         fiscalReferenceId: providerTransactionId,
         fiscalResponseMessage: result.message,
+        fiscalSecurityCode: result.securityCode || transaction.fiscalSecurityCode,
+        fiscalQrCode: result.qrCode || transaction.fiscalQrCode,
+        fiscalPdfBase64: result.pdfBase64 || transaction.fiscalPdfBase64,
+        fiscalStatusCode: result.statusCode ?? transaction.fiscalStatusCode,
+        electronicNcf: result.eNCF || transaction.electronicNcf,
         fiscalSyncedAt: result.success && !result.pending ? new Date().toISOString() : transaction.fiscalSyncedAt
       };
 
@@ -9573,6 +9579,11 @@ const AppContent: React.FC = () => {
         fiscalSyncError: result.success ? undefined : result.message,
         fiscalReferenceId: result.providerTransactionId || baseTransaction.fiscalReferenceId,
         fiscalResponseMessage: result.message,
+        fiscalSecurityCode: result.securityCode || baseTransaction.fiscalSecurityCode,
+        fiscalQrCode: result.qrCode || baseTransaction.fiscalQrCode,
+        fiscalPdfBase64: result.pdfBase64 || baseTransaction.fiscalPdfBase64,
+        fiscalStatusCode: result.statusCode ?? baseTransaction.fiscalStatusCode,
+        electronicNcf: result.eNCF || baseTransaction.electronicNcf,
         fiscalSyncedAt: result.success && !result.pending ? new Date().toISOString() : baseTransaction.fiscalSyncedAt
       };
 
@@ -9613,7 +9624,7 @@ const AppContent: React.FC = () => {
     const environment = getProviderEnvironment(fiscalCompliance, providerId);
     const providerConfig = getFiscalProviderConfig(fiscalCompliance, providerId);
     const shouldPollExistingAttempt = transaction.fiscalSyncStatus === 'PENDING' && Boolean(transaction.fiscalReferenceId);
-    const providerLabel = providerId === 'DIGIFACT' ? 'DigiFact' : providerId === 'POLARIS' ? 'Polaris' : 'proveedor fiscal';
+    const providerLabel = getFiscalProviderLabel(providerId);
     const retryingTransaction: Transaction = {
       ...transaction,
       fiscalSyncStatus: 'PENDING',
