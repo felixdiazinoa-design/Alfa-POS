@@ -1,0 +1,10 @@
+{
+  "case": "09-error-minimum",
+  "kind": "erp_error",
+  "message": "Operational sync failed: 422 Unprocessable — {\"code\":\"RESERVATION_MINIMUM_ADVANCE_NOT_MET\"}",
+  "expected": {
+    "status": 422,
+    "code": "RESERVATION_MINIMUM_ADVANCE_NOT_MET",
+    "retryable": false
+  }
+}

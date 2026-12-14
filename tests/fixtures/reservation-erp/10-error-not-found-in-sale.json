@@ -1,0 +1,10 @@
+{
+  "case": "10-error-not-found-in-sale",
+  "kind": "erp_error",
+  "message": "Operational sync failed: 409 Conflict — {\"code\":\"RESERVATION_NOT_FOUND\"}",
+  "expected": {
+    "status": 409,
+    "code": "RESERVATION_NOT_FOUND",
+    "retryable": true
+  }
+}

@@ -1,7 +1,7 @@
 
 import React from 'react';
 import {
-    Building2, LayoutGrid, ShieldCheck,
+    Building2, LayoutGrid, ShieldCheck, Cloud,
     Monitor, Utensils, ShoppingBag,
     Lock, Users, Info, Sparkles, CalendarDays, Percent, Landmark, Hash, Package,
     Image as ImageIcon
@@ -538,6 +538,15 @@ const SettingsOperational: React.FC<SettingsOperationalProps> = ({ config, onUpd
                                 Porcentaje mínimo de abono para validar la reserva.
                             </p>
                         </div>
+
+                        <Toggle
+                            label="Sincronizar reservas con el ERP"
+                            description="Envía la reserva, sus anticipos y los cambios de estado al ERP. Requiere el contrato de reservas desplegado en el servidor."
+                            checked={Boolean(operational.reservationsSyncEnabled)}
+                            onChange={(v: boolean) => onUpdate('operational', 'reservationsSyncEnabled', v)}
+                            icon={Cloud}
+                            disabled={isReadOnly}
+                        />
                     </div>
                 </div>
             </div>

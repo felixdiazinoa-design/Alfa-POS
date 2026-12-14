@@ -1,0 +1,18 @@
+{
+  "case": "05-outbox-advance-receipt",
+  "kind": "outbox_advance_receipt",
+  "event_id": "55555555-5555-4555-8555-555555555555",
+  "event_type": "RESERVATION_ADVANCE_RECEIPT",
+  "reservation_code": "RSV-ABC123",
+  "advance": {
+    "id": "adv-uuid",
+    "advance_id": "RA-1",
+    "receipt_number": "RI-000001",
+    "amount": 600,
+    "currency": "DOP",
+    "amount_base": 600,
+    "method": "CASH",
+    "collected_at": "2026-12-01T16:00:00.000Z",
+    "cash_movement_id": "CM-ADV-RA-1"
+  }
+}
