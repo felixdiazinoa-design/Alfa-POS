@@ -367,9 +367,12 @@ const buildDelegatedFiscalEndpointCandidates = async (path: string): Promise<str
         || normalizeBaseUrl(env.VITE_ERP_BASE_URL)
         || normalizeBaseUrl(env.VITE_ERP_SYNC_API_URL)
         || normalizeBaseUrl(env.VITE_SYNC_API_URL);
+    if (persistedErpBase) {
+        return [`${persistedErpBase}${fiscalPath}`];
+    }
+
     const pinnedFiscalBase = normalizeBaseUrl(localStorage.getItem(FISCAL_BACKEND_BASE_KEY));
     const endpoints = uniqueStrings([
-        persistedErpBase ? `${persistedErpBase}${fiscalPath}` : null,
         pinnedFiscalBase ? `${pinnedFiscalBase}${fiscalPath}` : null,
     ]);
 
@@ -1184,7 +1187,9 @@ const requestFiscalJson = async <T extends Record<string, any>>(
     let requestInit = buildFiscalRequestInit(init, options?.localOnly);
     let lastInvalid: { response: FiscalHttpResponse; payload: T } | null = null;
     let lastError: Error | null = null;
-    const timeoutMs = isNativeAndroidRuntime() ? 2200 : 5000;
+    const timeoutMs = (options?.delegatedToErp || path.includes('/documents/'))
+        ? 30000
+        : (isNativeAndroidRuntime() ? 8000 : 10000);
 
     const executeEndpoint = async (endpoint: string, reqInit: RequestInit) => (
         isNativeAndroidRuntime()
