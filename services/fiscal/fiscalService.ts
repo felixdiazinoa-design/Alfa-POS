@@ -2,6 +2,8 @@ import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { CompanyInfo, FiscalProviderDeliveryMode, FiscalProviderId, Transaction } from '../../types';
 import { buildMasterUrlFromHost, resolveMasterEndpointFromCloud } from '../../utils/cloudMasterRegistry';
 import { db } from '../../utils/db';
+import { readTerminalCredentialsSync } from '../sync/TerminalCredentialStore';
+import { resolveSyncDeviceToken } from '../sync/deviceToken';
 
 export interface FiscalCredentialMetaResponse {
     providerId: FiscalProviderId;
@@ -1113,6 +1115,30 @@ const requestFiscalNativeJson = async <T extends Record<string, any>>(
     };
 };
 
+const buildPosTerminalAuthHeaders = (): Record<string, string> => {
+    try {
+        const credentials = readTerminalCredentialsSync();
+        const deviceToken = String(credentials.deviceToken || resolveSyncDeviceToken().token || '').trim();
+        const syncToken = String(credentials.syncToken || '').trim();
+        const terminalId = String(credentials.erpTerminalId || credentials.terminalId || '').trim();
+        const deviceId = String(credentials.deviceId || '').trim();
+        const tenantId = String(credentials.erpTenantId || credentials.tenantId || '').trim();
+
+        const headers: Record<string, string> = {};
+        if (syncToken) {
+            headers.Authorization = `Bearer ${syncToken}`;
+            headers['X-Sync-Token'] = syncToken;
+        }
+        if (terminalId) headers['X-Terminal-Id'] = terminalId;
+        if (deviceId) headers['X-Device-Id'] = deviceId;
+        if (deviceToken) headers['X-Device-Token'] = deviceToken;
+        if (tenantId) headers['X-Tenant-Id'] = tenantId;
+        return headers;
+    } catch {
+        return {};
+    }
+};
+
 const requestFiscalJson = async <T extends Record<string, any>>(
     path: string,
     init: RequestInit,
@@ -1122,6 +1148,14 @@ const requestFiscalJson = async <T extends Record<string, any>>(
     const endpoints = options?.delegatedToErp
         ? await buildDelegatedFiscalEndpointCandidates(path)
         : await buildFiscalEndpointCandidates(path, { localOnly: options?.localOnly });
+    const posAuthHeaders = options?.localOnly ? {} : buildPosTerminalAuthHeaders();
+    const requestInit: RequestInit = {
+        ...init,
+        headers: {
+            ...posAuthHeaders,
+            ...(init.headers || {}),
+        },
+    };
     let lastInvalid: { response: FiscalHttpResponse; payload: T } | null = null;
     let lastError: Error | null = null;
     const timeoutMs = isNativeAndroidRuntime() ? 2200 : 5000;
@@ -1129,9 +1163,9 @@ const requestFiscalJson = async <T extends Record<string, any>>(
     for (const endpoint of endpoints) {
         try {
             const { response, payload, rawText } = isNativeAndroidRuntime()
-                ? await requestFiscalNativeJson<T>(endpoint, init, timeoutMs)
+                ? await requestFiscalNativeJson<T>(endpoint, requestInit, timeoutMs)
                 : await (async () => {
-                    const response = await fetchFiscalWithTimeout(endpoint, init, timeoutMs);
+                    const response = await fetchFiscalWithTimeout(endpoint, requestInit, timeoutMs);
                     const parsed = await readJsonPayload<T>(response);
                     return { response, payload: parsed.payload, rawText: parsed.rawText };
                 })();
