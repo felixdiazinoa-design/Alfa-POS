@@ -1307,6 +1307,36 @@ const isNoFiscalDisabledFlag = (value: unknown): boolean => (
   value !== undefined && value !== null && value !== '' && isNoFiscalMarker(value)
 );
 
+const resolveExplicitFiscalModeValue = (candidate: unknown): FiscalMode | null => {
+  if (candidate === undefined || candidate === null || candidate === '' || typeof candidate === 'boolean') {
+    return null;
+  }
+  if (isNoFiscalMarker(candidate)) {
+    return 'NONE';
+  }
+  const normalized = normalizeFiscalText(candidate);
+  if (['ECF', 'E_CF', 'E_COMPROBANTE', 'E_COMPROBANTES'].includes(normalized)) {
+    return 'ECF';
+  }
+  if (['LEGACY_B', 'LEGACY_NCF', 'LEGACY', 'NCF', 'B', 'B_SERIES'].includes(normalized)) {
+    return 'LEGACY_B';
+  }
+  return null;
+};
+
+const isElectronicFiscalRangeRow = (row: unknown): boolean => {
+  const data = asObject(row);
+  return [
+    data.type,
+    data.ncfType,
+    data.ncf_type,
+    data.documentType,
+    data.document_type,
+    data.code,
+    data.prefix,
+  ].some((value) => /^E\d{2}$/i.test(asString(value)));
+};
+
 const resolveFiscalModeFromSnapshot = (
   resolvedDocuments: Record<string, any>,
   fallbackConfig: Record<string, any>,
@@ -1316,226 +1346,56 @@ const resolveFiscalModeFromSnapshot = (
   const fallbackFiscal = asObject(fallbackConfig.fiscal);
   const fallbackFiscalCompliance = asObject(fallbackConfig.fiscalCompliance || fallbackConfig.fiscal_compliance);
   const fallbackDocuments = asObject(fallbackConfig.documents);
-  const extraCandidates = extraSources.flatMap((source) => {
-    const fiscal = asObject(source.fiscal);
-    const fiscalCompliance = asObject(source.fiscalCompliance || source.fiscal_compliance);
-    const documents = asObject(source.documents);
-    const config = asObject(source.config);
-    const configFiscal = asObject(config.fiscal);
-    const configFiscalCompliance = asObject(config.fiscalCompliance || config.fiscal_compliance);
-    const metadata = asObject(source.metadata);
-    return [
-      source.fiscalMode,
-      source.fiscal_mode,
-      source.fiscalComplianceMode,
-      source.fiscal_compliance_mode,
-      source.complianceMode,
-      source.compliance_mode,
-      source.receiptMode,
-      source.receipt_mode,
-      source.mode,
-      source.requiresFiscalInvoice === false ? 'NONE' : undefined,
-      source.requires_fiscal_invoice === false ? 'NONE' : undefined,
-      source.requiresFiscalReceipt === false ? 'NONE' : undefined,
-      source.requires_fiscal_receipt === false ? 'NONE' : undefined,
-      source.usesFiscalReceipts === false ? 'NONE' : undefined,
-      source.uses_fiscal_receipts === false ? 'NONE' : undefined,
-      source.usesFiscalDocuments === false ? 'NONE' : undefined,
-      source.uses_fiscal_documents === false ? 'NONE' : undefined,
-      source.usesReceipts === false ? 'NONE' : undefined,
-      source.uses_receipts === false ? 'NONE' : undefined,
-      source.fiscalReceiptsEnabled === false ? 'NONE' : undefined,
-      source.fiscal_receipts_enabled === false ? 'NONE' : undefined,
-      source.comprobantesEnabled === false ? 'NONE' : undefined,
-      source.comprobantes_enabled === false ? 'NONE' : undefined,
-      source.usaComprobantes === false ? 'NONE' : undefined,
-      source.usa_comprobantes === false ? 'NONE' : undefined,
-      source.utilizaComprobantes === false ? 'NONE' : undefined,
-      source.utiliza_comprobantes === false ? 'NONE' : undefined,
-      source.usaNcf === false ? 'NONE' : undefined,
-      source.usa_ncf === false ? 'NONE' : undefined,
-      source.fiscalEnabled === false ? 'NONE' : undefined,
-      source.fiscal_enabled === false ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(source.usesFiscalReceipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(source.uses_fiscal_receipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(source.usesFiscalDocuments) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(source.uses_fiscal_documents) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(source.usesReceipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(source.uses_receipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(source.comprobantesEnabled) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(source.comprobantes_enabled) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(source.usaComprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(source.usa_comprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(source.utilizaComprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(source.utiliza_comprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(source.usaNcf) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(source.usa_ncf) ? 'NONE' : undefined,
-      fiscal.mode,
-      fiscal.fiscalMode,
-      fiscal.fiscal_mode,
-      fiscal.enabled === false ? 'NONE' : fiscal.enabled,
-      fiscal.noFiscal === true ? 'NONE' : fiscal.noFiscal,
-      fiscal.no_fiscal === true ? 'NONE' : fiscal.no_fiscal,
-      fiscal.requiresFiscalInvoice === false ? 'NONE' : undefined,
-      fiscal.requires_fiscal_invoice === false ? 'NONE' : undefined,
-      fiscal.requiresFiscalReceipt === false ? 'NONE' : undefined,
-      fiscal.requires_fiscal_receipt === false ? 'NONE' : undefined,
-      fiscal.usesFiscalReceipts === false ? 'NONE' : undefined,
-      fiscal.uses_fiscal_receipts === false ? 'NONE' : undefined,
-      fiscal.usesFiscalDocuments === false ? 'NONE' : undefined,
-      fiscal.uses_fiscal_documents === false ? 'NONE' : undefined,
-      fiscal.usesReceipts === false ? 'NONE' : undefined,
-      fiscal.uses_receipts === false ? 'NONE' : undefined,
-      fiscal.fiscalReceiptsEnabled === false ? 'NONE' : undefined,
-      fiscal.fiscal_receipts_enabled === false ? 'NONE' : undefined,
-      fiscal.comprobantesEnabled === false ? 'NONE' : undefined,
-      fiscal.comprobantes_enabled === false ? 'NONE' : undefined,
-      fiscal.usaComprobantes === false ? 'NONE' : undefined,
-      fiscal.usa_comprobantes === false ? 'NONE' : undefined,
-      fiscal.utilizaComprobantes === false ? 'NONE' : undefined,
-      fiscal.utiliza_comprobantes === false ? 'NONE' : undefined,
-      fiscal.usaNcf === false ? 'NONE' : undefined,
-      fiscal.usa_ncf === false ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(fiscal.usesFiscalReceipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(fiscal.uses_fiscal_receipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(fiscal.usesFiscalDocuments) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(fiscal.uses_fiscal_documents) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(fiscal.usesReceipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(fiscal.uses_receipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(fiscal.comprobantesEnabled) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(fiscal.comprobantes_enabled) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(fiscal.usaComprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(fiscal.usa_comprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(fiscal.utilizaComprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(fiscal.utiliza_comprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(fiscal.usaNcf) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(fiscal.usa_ncf) ? 'NONE' : undefined,
-      fiscalCompliance.mode,
-      fiscalCompliance.fiscalMode,
-      fiscalCompliance.fiscal_mode,
-      fiscalCompliance.enabled === false ? 'NONE' : fiscalCompliance.enabled,
-      fiscalCompliance.allowLegacyFallback === false && isNoFiscalMarker(fiscalCompliance.mode) ? 'NONE' : undefined,
-      fiscalCompliance.allow_legacy_fallback === false && isNoFiscalMarker(fiscalCompliance.mode) ? 'NONE' : undefined,
-      documents.fiscalMode,
-      documents.fiscal_mode,
-      documents.receiptMode,
-      documents.receipt_mode,
-      documents.requiresFiscalInvoice === false ? 'NONE' : undefined,
-      documents.requires_fiscal_invoice === false ? 'NONE' : undefined,
-      documents.requiresFiscalReceipt === false ? 'NONE' : undefined,
-      documents.requires_fiscal_receipt === false ? 'NONE' : undefined,
-      documents.usesFiscalReceipts === false ? 'NONE' : undefined,
-      documents.uses_fiscal_receipts === false ? 'NONE' : undefined,
-      documents.usesFiscalDocuments === false ? 'NONE' : undefined,
-      documents.uses_fiscal_documents === false ? 'NONE' : undefined,
-      documents.usesReceipts === false ? 'NONE' : undefined,
-      documents.uses_receipts === false ? 'NONE' : undefined,
-      documents.fiscalReceiptsEnabled === false ? 'NONE' : undefined,
-      documents.fiscal_receipts_enabled === false ? 'NONE' : undefined,
-      documents.comprobantesEnabled === false ? 'NONE' : undefined,
-      documents.comprobantes_enabled === false ? 'NONE' : undefined,
-      documents.usaComprobantes === false ? 'NONE' : undefined,
-      documents.usa_comprobantes === false ? 'NONE' : undefined,
-      documents.utilizaComprobantes === false ? 'NONE' : undefined,
-      documents.utiliza_comprobantes === false ? 'NONE' : undefined,
-      documents.usaNcf === false ? 'NONE' : undefined,
-      documents.usa_ncf === false ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(documents.usesFiscalReceipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(documents.uses_fiscal_receipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(documents.usesFiscalDocuments) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(documents.uses_fiscal_documents) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(documents.usesReceipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(documents.uses_receipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(documents.comprobantesEnabled) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(documents.comprobantes_enabled) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(documents.usaComprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(documents.usa_comprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(documents.utilizaComprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(documents.utiliza_comprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(documents.usaNcf) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(documents.usa_ncf) ? 'NONE' : undefined,
-      config.fiscalMode,
-      config.fiscal_mode,
-      config.receiptMode,
-      config.receipt_mode,
-      config.requiresFiscalInvoice === false ? 'NONE' : undefined,
-      config.requires_fiscal_invoice === false ? 'NONE' : undefined,
-      config.requiresFiscalReceipt === false ? 'NONE' : undefined,
-      config.requires_fiscal_receipt === false ? 'NONE' : undefined,
-      config.usesFiscalReceipts === false ? 'NONE' : undefined,
-      config.uses_fiscal_receipts === false ? 'NONE' : undefined,
-      config.usesFiscalDocuments === false ? 'NONE' : undefined,
-      config.uses_fiscal_documents === false ? 'NONE' : undefined,
-      config.usesReceipts === false ? 'NONE' : undefined,
-      config.uses_receipts === false ? 'NONE' : undefined,
-      config.fiscalReceiptsEnabled === false ? 'NONE' : undefined,
-      config.fiscal_receipts_enabled === false ? 'NONE' : undefined,
-      config.comprobantesEnabled === false ? 'NONE' : undefined,
-      config.comprobantes_enabled === false ? 'NONE' : undefined,
-      config.usaComprobantes === false ? 'NONE' : undefined,
-      config.usa_comprobantes === false ? 'NONE' : undefined,
-      config.utilizaComprobantes === false ? 'NONE' : undefined,
-      config.utiliza_comprobantes === false ? 'NONE' : undefined,
-      config.usaNcf === false ? 'NONE' : undefined,
-      config.usa_ncf === false ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(config.usesFiscalReceipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(config.uses_fiscal_receipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(config.usesFiscalDocuments) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(config.uses_fiscal_documents) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(config.usesReceipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(config.uses_receipts) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(config.comprobantesEnabled) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(config.comprobantes_enabled) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(config.usaComprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(config.usa_comprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(config.utilizaComprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(config.utiliza_comprobantes) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(config.usaNcf) ? 'NONE' : undefined,
-      isNoFiscalDisabledFlag(config.usa_ncf) ? 'NONE' : undefined,
-      configFiscal.mode,
-      configFiscal.fiscalMode,
-      configFiscal.fiscal_mode,
-      configFiscal.enabled === false ? 'NONE' : configFiscal.enabled,
-      configFiscal.noFiscal === true ? 'NONE' : configFiscal.noFiscal,
-      configFiscal.no_fiscal === true ? 'NONE' : configFiscal.no_fiscal,
-      configFiscal.requiresFiscalInvoice === false ? 'NONE' : undefined,
-      configFiscal.requires_fiscal_invoice === false ? 'NONE' : undefined,
-      configFiscal.requiresFiscalReceipt === false ? 'NONE' : undefined,
-      configFiscal.requires_fiscal_receipt === false ? 'NONE' : undefined,
-      configFiscal.usesFiscalReceipts === false ? 'NONE' : undefined,
-      configFiscal.uses_fiscal_receipts === false ? 'NONE' : undefined,
-      configFiscal.fiscalReceiptsEnabled === false ? 'NONE' : undefined,
-      configFiscal.fiscal_receipts_enabled === false ? 'NONE' : undefined,
-      configFiscal.comprobantesEnabled === false ? 'NONE' : undefined,
-      configFiscal.comprobantes_enabled === false ? 'NONE' : undefined,
-      configFiscal.usaComprobantes === false ? 'NONE' : undefined,
-      configFiscal.usa_comprobantes === false ? 'NONE' : undefined,
-      configFiscalCompliance.mode,
-      configFiscalCompliance.fiscalMode,
-      configFiscalCompliance.fiscal_mode,
-      configFiscalCompliance.enabled === false ? 'NONE' : configFiscalCompliance.enabled,
-      metadata.fiscalMode,
-      metadata.fiscal_mode,
-      metadata.receiptMode,
-      metadata.receipt_mode,
-      metadata.noFiscal === true ? 'NONE' : metadata.noFiscal,
-      metadata.no_fiscal === true ? 'NONE' : metadata.no_fiscal,
-      metadata.requiresFiscalInvoice === false ? 'NONE' : undefined,
-      metadata.requires_fiscal_invoice === false ? 'NONE' : undefined,
-      metadata.requiresFiscalReceipt === false ? 'NONE' : undefined,
-      metadata.requires_fiscal_receipt === false ? 'NONE' : undefined,
-      metadata.usesFiscalReceipts === false ? 'NONE' : undefined,
-      metadata.uses_fiscal_receipts === false ? 'NONE' : undefined,
-      metadata.fiscalReceiptsEnabled === false ? 'NONE' : undefined,
-      metadata.fiscal_receipts_enabled === false ? 'NONE' : undefined,
-      metadata.comprobantesEnabled === false ? 'NONE' : undefined,
-      metadata.comprobantes_enabled === false ? 'NONE' : undefined,
-      metadata.usaComprobantes === false ? 'NONE' : undefined,
-      metadata.usa_comprobantes === false ? 'NONE' : undefined,
-    ];
-  });
-  const candidates = [
-    ...extraCandidates,
+
+  const explicitCandidates: unknown[] = [
+    ...extraSources.flatMap((source) => {
+      const terminalFiscal = asObject(source.terminalFiscalConfig || source.terminal_fiscal_config);
+      const fiscal = asObject(source.fiscal);
+      const fiscalCompliance = asObject(source.fiscalCompliance || source.fiscal_compliance);
+      const documents = asObject(source.documents);
+      const config = asObject(source.config);
+      const configFiscal = asObject(config.fiscal);
+      const configFiscalCompliance = asObject(config.fiscalCompliance || config.fiscal_compliance);
+      const metadata = asObject(source.metadata);
+      return [
+        terminalFiscal.fiscalMode,
+        terminalFiscal.fiscal_mode,
+        terminalFiscal.mode,
+        fiscal.fiscalMode,
+        fiscal.fiscal_mode,
+        fiscal.mode,
+        fiscalCompliance.mode,
+        fiscalCompliance.fiscalMode,
+        fiscalCompliance.fiscal_mode,
+        source.fiscalMode,
+        source.fiscal_mode,
+        source.fiscalComplianceMode,
+        source.fiscal_compliance_mode,
+        source.complianceMode,
+        source.compliance_mode,
+        source.receiptMode,
+        source.receipt_mode,
+        source.mode,
+        documents.fiscalMode,
+        documents.fiscal_mode,
+        documents.receiptMode,
+        documents.receipt_mode,
+        configFiscal.fiscalMode,
+        configFiscal.fiscal_mode,
+        configFiscal.mode,
+        configFiscalCompliance.mode,
+        configFiscalCompliance.fiscalMode,
+        configFiscalCompliance.fiscal_mode,
+        config.fiscalMode,
+        config.fiscal_mode,
+        config.receiptMode,
+        config.receipt_mode,
+        metadata.fiscalMode,
+        metadata.fiscal_mode,
+        metadata.receiptMode,
+        metadata.receipt_mode,
+      ];
+    }),
     resolvedDocuments.fiscalMode,
     resolvedDocuments.fiscal_mode,
     resolvedDocuments.fiscalComplianceMode,
@@ -1548,10 +1408,9 @@ const resolveFiscalModeFromSnapshot = (
     fallbackFiscalCompliance.mode,
     fallbackFiscalCompliance.fiscalMode,
     fallbackFiscalCompliance.fiscal_mode,
-    fallbackFiscal.mode,
     fallbackFiscal.fiscalMode,
     fallbackFiscal.fiscal_mode,
-    fallbackFiscal.enabled,
+    fallbackFiscal.mode,
     fallbackDocuments.fiscalMode,
     fallbackDocuments.fiscal_mode,
     fallbackDocuments.mode,
@@ -1559,13 +1418,202 @@ const resolveFiscalModeFromSnapshot = (
     fallbackConfig.fiscal_mode,
   ];
 
-  for (const candidate of candidates) {
-    if (candidate === undefined || candidate === null || candidate === '') continue;
-    if (isNoFiscalMarker(candidate)) return 'NONE';
-    const normalized = normalizeFiscalMode(candidate);
-    if (normalized !== DEFAULT_FISCAL_COMPLIANCE_CONFIG.mode || normalizeFiscalText(candidate) === DEFAULT_FISCAL_COMPLIANCE_CONFIG.mode) {
-      return normalized;
-    }
+  for (const candidate of explicitCandidates) {
+    const resolved = resolveExplicitFiscalModeValue(candidate);
+    if (resolved) return resolved;
+  }
+
+  const booleanDisableCandidates: unknown[] = [
+    ...extraSources.flatMap((source) => {
+      const terminalFiscal = asObject(source.terminalFiscalConfig || source.terminal_fiscal_config);
+      const fiscal = asObject(source.fiscal);
+      const fiscalCompliance = asObject(source.fiscalCompliance || source.fiscal_compliance);
+      const documents = asObject(source.documents);
+      const config = asObject(source.config);
+      const configFiscal = asObject(config.fiscal);
+      const configFiscalCompliance = asObject(config.fiscalCompliance || config.fiscal_compliance);
+      const metadata = asObject(source.metadata);
+      return [
+        terminalFiscal.enabled === false ? 'NONE' : undefined,
+        terminalFiscal.noFiscal === true ? 'NONE' : undefined,
+        terminalFiscal.no_fiscal === true ? 'NONE' : undefined,
+        terminalFiscal.requiresFiscalReceipt === false ? 'NONE' : undefined,
+        terminalFiscal.requires_fiscal_receipt === false ? 'NONE' : undefined,
+        terminalFiscal.canIssueFiscalDocuments === false ? 'NONE' : undefined,
+        terminalFiscal.can_issue_fiscal_documents === false ? 'NONE' : undefined,
+        fiscal.enabled === false ? 'NONE' : undefined,
+        fiscal.noFiscal === true ? 'NONE' : undefined,
+        fiscal.no_fiscal === true ? 'NONE' : undefined,
+        fiscal.requiresFiscalInvoice === false ? 'NONE' : undefined,
+        fiscal.requires_fiscal_invoice === false ? 'NONE' : undefined,
+        fiscal.requiresFiscalReceipt === false ? 'NONE' : undefined,
+        fiscal.requires_fiscal_receipt === false ? 'NONE' : undefined,
+        fiscal.usesFiscalReceipts === false ? 'NONE' : undefined,
+        fiscal.uses_fiscal_receipts === false ? 'NONE' : undefined,
+        fiscal.usesFiscalDocuments === false ? 'NONE' : undefined,
+        fiscal.uses_fiscal_documents === false ? 'NONE' : undefined,
+        fiscal.usesReceipts === false ? 'NONE' : undefined,
+        fiscal.uses_receipts === false ? 'NONE' : undefined,
+        fiscal.fiscalReceiptsEnabled === false ? 'NONE' : undefined,
+        fiscal.fiscal_receipts_enabled === false ? 'NONE' : undefined,
+        fiscal.comprobantesEnabled === false ? 'NONE' : undefined,
+        fiscal.comprobantes_enabled === false ? 'NONE' : undefined,
+        fiscal.usaComprobantes === false ? 'NONE' : undefined,
+        fiscal.usa_comprobantes === false ? 'NONE' : undefined,
+        fiscal.utilizaComprobantes === false ? 'NONE' : undefined,
+        fiscal.utiliza_comprobantes === false ? 'NONE' : undefined,
+        fiscal.usaNcf === false ? 'NONE' : undefined,
+        fiscal.usa_ncf === false ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(fiscal.usesFiscalReceipts) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(fiscal.uses_fiscal_receipts) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(fiscal.usesFiscalDocuments) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(fiscal.uses_fiscal_documents) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(fiscal.usesReceipts) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(fiscal.uses_receipts) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(fiscal.comprobantesEnabled) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(fiscal.comprobantes_enabled) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(fiscal.usaComprobantes) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(fiscal.usa_comprobantes) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(fiscal.utilizaComprobantes) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(fiscal.utiliza_comprobantes) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(fiscal.usaNcf) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(fiscal.usa_ncf) ? 'NONE' : undefined,
+        fiscalCompliance.enabled === false ? 'NONE' : undefined,
+        fiscalCompliance.allowLegacyFallback === false && isNoFiscalMarker(fiscalCompliance.mode) ? 'NONE' : undefined,
+        fiscalCompliance.allow_legacy_fallback === false && isNoFiscalMarker(fiscalCompliance.mode) ? 'NONE' : undefined,
+        source.requiresFiscalInvoice === false ? 'NONE' : undefined,
+        source.requires_fiscal_invoice === false ? 'NONE' : undefined,
+        source.requiresFiscalReceipt === false ? 'NONE' : undefined,
+        source.requires_fiscal_receipt === false ? 'NONE' : undefined,
+        source.usesFiscalReceipts === false ? 'NONE' : undefined,
+        source.uses_fiscal_receipts === false ? 'NONE' : undefined,
+        source.usesFiscalDocuments === false ? 'NONE' : undefined,
+        source.uses_fiscal_documents === false ? 'NONE' : undefined,
+        source.usesReceipts === false ? 'NONE' : undefined,
+        source.uses_receipts === false ? 'NONE' : undefined,
+        source.fiscalReceiptsEnabled === false ? 'NONE' : undefined,
+        source.fiscal_receipts_enabled === false ? 'NONE' : undefined,
+        source.comprobantesEnabled === false ? 'NONE' : undefined,
+        source.comprobantes_enabled === false ? 'NONE' : undefined,
+        source.usaComprobantes === false ? 'NONE' : undefined,
+        source.usa_comprobantes === false ? 'NONE' : undefined,
+        source.utilizaComprobantes === false ? 'NONE' : undefined,
+        source.utiliza_comprobantes === false ? 'NONE' : undefined,
+        source.usaNcf === false ? 'NONE' : undefined,
+        source.usa_ncf === false ? 'NONE' : undefined,
+        source.fiscalEnabled === false ? 'NONE' : undefined,
+        source.fiscal_enabled === false ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(source.usesFiscalReceipts) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(source.uses_fiscal_receipts) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(source.usesFiscalDocuments) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(source.uses_fiscal_documents) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(source.usesReceipts) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(source.uses_receipts) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(source.comprobantesEnabled) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(source.comprobantes_enabled) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(source.usaComprobantes) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(source.usa_comprobantes) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(source.utilizaComprobantes) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(source.utiliza_comprobantes) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(source.usaNcf) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(source.usa_ncf) ? 'NONE' : undefined,
+        documents.requiresFiscalInvoice === false ? 'NONE' : undefined,
+        documents.requires_fiscal_invoice === false ? 'NONE' : undefined,
+        documents.requiresFiscalReceipt === false ? 'NONE' : undefined,
+        documents.requires_fiscal_receipt === false ? 'NONE' : undefined,
+        documents.usesFiscalReceipts === false ? 'NONE' : undefined,
+        documents.uses_fiscal_receipts === false ? 'NONE' : undefined,
+        documents.usesFiscalDocuments === false ? 'NONE' : undefined,
+        documents.uses_fiscal_documents === false ? 'NONE' : undefined,
+        documents.usesReceipts === false ? 'NONE' : undefined,
+        documents.uses_receipts === false ? 'NONE' : undefined,
+        documents.fiscalReceiptsEnabled === false ? 'NONE' : undefined,
+        documents.fiscal_receipts_enabled === false ? 'NONE' : undefined,
+        documents.comprobantesEnabled === false ? 'NONE' : undefined,
+        documents.comprobantes_enabled === false ? 'NONE' : undefined,
+        documents.usaComprobantes === false ? 'NONE' : undefined,
+        documents.usa_comprobantes === false ? 'NONE' : undefined,
+        documents.utilizaComprobantes === false ? 'NONE' : undefined,
+        documents.utiliza_comprobantes === false ? 'NONE' : undefined,
+        documents.usaNcf === false ? 'NONE' : undefined,
+        documents.usa_ncf === false ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(documents.usesFiscalReceipts) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(documents.uses_fiscal_receipts) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(documents.usesFiscalDocuments) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(documents.uses_fiscal_documents) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(documents.usesReceipts) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(documents.uses_receipts) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(documents.comprobantesEnabled) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(documents.comprobantes_enabled) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(documents.usaComprobantes) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(documents.usa_comprobantes) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(documents.utilizaComprobantes) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(documents.utiliza_comprobantes) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(documents.usaNcf) ? 'NONE' : undefined,
+        isNoFiscalDisabledFlag(documents.usa_ncf) ? 'NONE' : undefined,
+        configFiscal.enabled === false ? 'NONE' : undefined,
+        configFiscal.noFiscal === true ? 'NONE' : undefined,
+        configFiscal.no_fiscal === true ? 'NONE' : undefined,
+        configFiscal.requiresFiscalInvoice === false ? 'NONE' : undefined,
+        configFiscal.requires_fiscal_invoice === false ? 'NONE' : undefined,
+        configFiscal.requiresFiscalReceipt === false ? 'NONE' : undefined,
+        configFiscal.requires_fiscal_receipt === false ? 'NONE' : undefined,
+        configFiscal.usesFiscalReceipts === false ? 'NONE' : undefined,
+        configFiscal.uses_fiscal_receipts === false ? 'NONE' : undefined,
+        configFiscal.fiscalReceiptsEnabled === false ? 'NONE' : undefined,
+        configFiscal.fiscal_receipts_enabled === false ? 'NONE' : undefined,
+        configFiscal.comprobantesEnabled === false ? 'NONE' : undefined,
+        configFiscal.comprobantes_enabled === false ? 'NONE' : undefined,
+        configFiscal.usaComprobantes === false ? 'NONE' : undefined,
+        configFiscal.usa_comprobantes === false ? 'NONE' : undefined,
+        configFiscalCompliance.enabled === false ? 'NONE' : undefined,
+        config.requiresFiscalInvoice === false ? 'NONE' : undefined,
+        config.requires_fiscal_invoice === false ? 'NONE' : undefined,
+        config.requiresFiscalReceipt === false ? 'NONE' : undefined,
+        config.requires_fiscal_receipt === false ? 'NONE' : undefined,
+        config.usesFiscalReceipts === false ? 'NONE' : undefined,
+        config.uses_fiscal_receipts === false ? 'NONE' : undefined,
+        config.usesFiscalDocuments === false ? 'NONE' : undefined,
+        config.uses_fiscal_documents === false ? 'NONE' : undefined,
+        config.usesReceipts === false ? 'NONE' : undefined,
+        config.uses_receipts === false ? 'NONE' : undefined,
+        config.fiscalReceiptsEnabled === false ? 'NONE' : undefined,
+        config.fiscal_receipts_enabled === false ? 'NONE' : undefined,
+        config.comprobantesEnabled === false ? 'NONE' : undefined,
+        config.comprobantes_enabled === false ? 'NONE' : undefined,
+        config.usaComprobantes === false ? 'NONE' : undefined,
+        config.usa_comprobantes === false ? 'NONE' : undefined,
+        config.utilizaComprobantes === false ? 'NONE' : undefined,
+        config.utiliza_comprobantes === false ? 'NONE' : undefined,
+        config.usaNcf === false ? 'NONE' : undefined,
+        config.usa_ncf === false ? 'NONE' : undefined,
+        metadata.noFiscal === true ? 'NONE' : undefined,
+        metadata.no_fiscal === true ? 'NONE' : undefined,
+        metadata.requiresFiscalInvoice === false ? 'NONE' : undefined,
+        metadata.requires_fiscal_invoice === false ? 'NONE' : undefined,
+        metadata.requiresFiscalReceipt === false ? 'NONE' : undefined,
+        metadata.requires_fiscal_receipt === false ? 'NONE' : undefined,
+        metadata.usesFiscalReceipts === false ? 'NONE' : undefined,
+        metadata.uses_fiscal_receipts === false ? 'NONE' : undefined,
+        metadata.fiscalReceiptsEnabled === false ? 'NONE' : undefined,
+        metadata.fiscal_receipts_enabled === false ? 'NONE' : undefined,
+        metadata.comprobantesEnabled === false ? 'NONE' : undefined,
+        metadata.comprobantes_enabled === false ? 'NONE' : undefined,
+        metadata.usaComprobantes === false ? 'NONE' : undefined,
+        metadata.usa_comprobantes === false ? 'NONE' : undefined,
+      ];
+    }),
+    fallbackFiscal.enabled === false ? 'NONE' : undefined,
+    fallbackFiscal.noFiscal === true ? 'NONE' : undefined,
+    fallbackFiscal.no_fiscal === true ? 'NONE' : undefined,
+  ];
+
+  for (const candidate of booleanDisableCandidates) {
+    if (candidate === 'NONE') return 'NONE';
+  }
+
+  if (rawFiscalRangeRows.some(isElectronicFiscalRangeRow)) {
+    return 'ECF';
   }
 
   const hasNoFiscalLot = rawFiscalRangeRows.some((row) => {
@@ -1667,7 +1715,7 @@ export const mergeTerminalConfigSnapshots = (
       ...incomingResolved,
     } as Record<string, any>;
 
-    ['pricing', 'inventory', 'documents', 'catalog', 'loyalty', 'identity', 'terminal', 'deviceRole', 'device_role'].forEach((key) => {
+    ['pricing', 'inventory', 'documents', 'catalog', 'loyalty', 'identity', 'terminal', 'deviceRole', 'device_role', 'fiscal', 'terminalFiscalConfig', 'terminal_fiscal_config'].forEach((key) => {
       const cachedSection = asObject(cachedResolved[key]);
       const incomingSection = asObject(incomingResolved[key]);
       if (Object.keys(cachedSection).length > 0 || Object.keys(incomingSection).length > 0) {
@@ -1688,6 +1736,36 @@ export const mergeTerminalConfigSnapshots = (
       ...cachedConfig,
       ...incomingConfig,
     };
+  }
+
+  // Ensure an explicit incoming fiscalMode supersedes any stale cached NONE/noFiscal markers.
+  const incomingExplicitFiscalMode = resolveFiscalModeFromSnapshot(
+    asObject(incomingResolved.documents),
+    incomingConfig,
+    [],
+    [
+      asObject(incomingResolved.terminalFiscalConfig || incomingResolved.terminal_fiscal_config),
+      incomingResolved,
+      incoming,
+    ]
+  );
+  if (incomingExplicitFiscalMode) {
+    (merged as Record<string, any>).fiscalMode = incomingExplicitFiscalMode;
+    (merged as Record<string, any>).fiscal_mode = incomingExplicitFiscalMode;
+    if (incomingExplicitFiscalMode !== 'NONE') {
+      delete (merged as Record<string, any>).noFiscal;
+      delete (merged as Record<string, any>).no_fiscal;
+      if (merged.resolved && typeof merged.resolved === 'object') {
+        const mergedResolvedDocs = asObject((merged.resolved as Record<string, any>).documents);
+        if (Object.keys(mergedResolvedDocs).length > 0) {
+          delete mergedResolvedDocs.noFiscal;
+          delete mergedResolvedDocs.no_fiscal;
+          if (mergedResolvedDocs.fiscalMode === 'NONE') delete mergedResolvedDocs.fiscalMode;
+          if (mergedResolvedDocs.fiscal_mode === 'NONE') delete mergedResolvedDocs.fiscal_mode;
+          (merged.resolved as Record<string, any>).documents = mergedResolvedDocs;
+        }
+      }
+    }
   }
 
   return merged;
@@ -2209,9 +2287,11 @@ export const applyTerminalConfigSnapshot = (
     effectiveFallbackConfig,
     rawFiscalRangeRows,
     [
-      resolvedIdentity,
+      resolvedTerminalFiscalConfig,
       asObject(effectiveResolved),
       resolvedTerminal,
+      incomingRaw,
+      resolvedIdentity,
       resolvedProfile,
       resolvedConfigBlock,
       ...businessConfigSources,
@@ -2537,13 +2617,9 @@ export const applyTerminalConfigSnapshot = (
       enabled:
         isNoFiscalMode
           ? false
-          : fiscalModeFromSnapshot === 'LEGACY_B'
+          : fiscalModeFromSnapshot === 'LEGACY_B' || fiscalModeFromSnapshot === 'ECF'
             ? true
-            : snapshotFiscalEnabled ?? (
-              fiscalModeFromSnapshot === 'ECF' && snapshotFiscalProvider && snapshotFiscalProvider !== 'NONE'
-                ? true
-                : terminalTemplate.fiscal.enabled
-            ),
+            : snapshotFiscalEnabled ?? terminalTemplate.fiscal.enabled,
       providerId:
         isNoFiscalMode
           ? 'NONE'

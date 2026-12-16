@@ -40,7 +40,8 @@ import {
     saveTerminalCredentialsSync,
 } from './TerminalCredentialStore';
 import { extractErpRegisterAuth } from './erpRegisterResponse';
-import { isLoopbackHost, isNativeAndroidRuntime } from '../../utils/erpBaseUrl';
+import { isLoopbackHost, isNativeAndroidRuntime, normalizeErpBaseUrl, resolveErpBaseUrl } from '../../utils/erpBaseUrl';
+import { normalizeCanonicalErpTerminalId } from './terminalIdentity';
 import { getSupportsBatchInbox, logErpIdentity, markBatchInboxUnavailable } from '../../utils/erpCapabilities';
 import { toErpInboxEvent } from '../../utils/erpSyncContract';
 import {
@@ -2690,10 +2691,60 @@ class ApiSyncAdapter {
         };
     }
 
+    private resolveErpFiscalAuthTarget(): {
+        baseUrl: string;
+        terminalId: string;
+        useLocalTarget: boolean;
+        kind: ResolvedSyncTarget['kind'];
+    } | null {
+        const pullTarget = this.resolveOperationalTarget('PULL_CONFIG');
+        if (pullTarget && !pullTarget.useLocalTarget) {
+            return pullTarget;
+        }
+
+        const pushTarget = this.resolveOperationalTarget('PUSH_OPERATIONS');
+        if (pushTarget && !pushTarget.useLocalTarget) {
+            return pushTarget;
+        }
+
+        const profile = loadSyncProfile();
+        const credentials = readTerminalCredentialsSync();
+        const erpBaseUrl = normalizeErpBaseUrl(
+            profile.erpBaseUrl
+            || profile.cloudBaseUrl
+            || resolveErpBaseUrl()
+        );
+        const terminalId = normalizeCanonicalErpTerminalId(
+            credentials.erpTerminalId
+            || credentials.terminalId
+            || profile.erpTerminalId
+        );
+
+        if (erpBaseUrl && terminalId) {
+            return {
+                baseUrl: this.buildSyncApiBase(erpBaseUrl),
+                terminalId,
+                useLocalTarget: false,
+                kind: 'ERP_ACTIVE',
+            };
+        }
+
+        return null;
+    }
+
     private async authenticateOperationalTarget(
         force = false,
         channel: CircuitBreakerChannel = 'background',
-        operation: OperationalSyncOperation = channel === 'sales' ? 'PUSH_OPERATIONS' : 'PULL_MASTERS'
+        operation: OperationalSyncOperation = channel === 'sales' ? 'PUSH_OPERATIONS' : 'PULL_MASTERS',
+        options?: {
+            explicitTarget?: {
+                baseUrl: string;
+                terminalId: string;
+                useLocalTarget: boolean;
+                kind: ResolvedSyncTarget['kind'];
+            } | null;
+            suppressMissingTargetDiagnostic?: boolean;
+        }
     ): Promise<{
         baseUrl: string;
         terminalId: string;
@@ -2701,7 +2752,9 @@ class ApiSyncAdapter {
         useLocalTarget: boolean;
         kind: ResolvedSyncTarget['kind'];
     }> {
-        const target = this.resolveOperationalTarget(operation);
+        const target = options?.explicitTarget !== undefined
+            ? options.explicitTarget
+            : this.resolveOperationalTarget(operation);
         if (!target) {
             const routedTarget = resolveSyncTarget();
             const guardReason = routedTarget.reason || 'INSUFFICIENT_SYNC_PERMISSION';
@@ -2710,14 +2763,16 @@ class ApiSyncAdapter {
                     ? 'No se pudo iniciar descarga de maestros'
                     : 'Operational sync target is not configured'
             );
-            reportSyncErrorDiagnostic({
-                operation,
-                endpoint: null,
-                httpStatus: null,
-                error,
-                blockedByLocalGuard: true,
-                guardReason,
-            });
+            if (!options?.suppressMissingTargetDiagnostic) {
+                reportSyncErrorDiagnostic({
+                    operation,
+                    endpoint: null,
+                    httpStatus: null,
+                    error,
+                    blockedByLocalGuard: true,
+                    guardReason,
+                });
+            }
             throw error;
         }
 
@@ -6180,11 +6235,24 @@ class ApiSyncAdapter {
         }
     }
     public async refreshErpFiscalSession(): Promise<boolean> {
+        const fiscalTarget = this.resolveErpFiscalAuthTarget();
+        if (!fiscalTarget) {
+            console.warn('[FISCAL_AUTH] Skipping ERP fiscal session refresh: no ERP auth target configured.');
+            return false;
+        }
+
         try {
             this.erpAuthToken = null;
-            const target = await this.authenticateOperationalTarget(true, 'sales', 'PUSH_OPERATIONS');
+            const target = await this.authenticateOperationalTarget(true, 'background', 'PULL_CONFIG', {
+                explicitTarget: fiscalTarget,
+                suppressMissingTargetDiagnostic: true,
+            });
             return Boolean(target?.token);
-        } catch {
+        } catch (error) {
+            console.warn(
+                '[FISCAL_AUTH] ERP fiscal session refresh failed (non-blocking):',
+                error instanceof Error ? error.message : String(error)
+            );
             return false;
         }
     }
