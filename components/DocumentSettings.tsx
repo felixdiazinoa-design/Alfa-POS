@@ -613,6 +613,49 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
       () => findActiveTerminalConfig(businessConfig, activeTerminalId || terminalId),
       [businessConfig, activeTerminalId, terminalId]
    );
+   const resolveTerminalLabel = (targetTerminalId?: string | null): string => {
+      const normalizedTarget = normalizeId(targetTerminalId);
+      const terminals = Array.isArray(businessConfig?.terminals) ? businessConfig!.terminals : [];
+      const matched = normalizedTarget
+         ? terminals.find((t: any) => {
+            const ids = [
+               t?.id,
+               t?.terminalId,
+               t?.terminal_id,
+               t?.config?.erpTerminalId,
+               t?.config?.erp_terminal_id,
+               t?.config?.erpBinding?.terminalId,
+            ].map(normalizeId).filter(Boolean);
+            return ids.includes(normalizedTarget);
+         })
+         : activeTerminalConfig;
+      const candidate = matched || (
+         !normalizedTarget || normalizeId(activeTerminalId || terminalId) === normalizedTarget
+            ? activeTerminalConfig
+            : null
+      );
+      const snapshotMeta = normalizedTarget
+         ? (businessConfig as any)?.terminalSnapshots?.[String(targetTerminalId)]?.resolved?.identity
+         : null;
+      const nameCandidate =
+         candidate?.name
+         || candidate?.config?.terminal_name
+         || candidate?.config?.metadata?.terminal_name
+         || candidate?.config?.metadata?.display_name
+         || snapshotMeta?.terminal_name
+         || snapshotMeta?.name
+         || (!normalizedTarget || normalizeId(activeTerminalId || terminalId) === normalizedTarget
+            ? (localStorage.getItem('CLIC_POS_TERMINAL_NAME') || localStorage.getItem('active_terminal_name') || (businessConfig as any)?.terminalName)
+            : '')
+         || candidate?.station_number;
+      if (nameCandidate && String(nameCandidate).trim()) {
+         return String(nameCandidate).trim();
+      }
+      const ticketSample = seriesList.find((s) => normalizeDocumentType((s as any).documentType) === 'TICKET')?.name || '';
+      const cajaMatch = ticketSample.match(/(Caja\s+\S+)/i);
+      if (cajaMatch) return cajaMatch[1];
+      return targetTerminalId ? 'Terminal asignada' : 'Esta caja';
+   };
    const fiscalCompliance = useMemo(
       () => getEffectiveFiscalComplianceConfig(
          businessConfig,
@@ -1311,7 +1354,7 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
                   const getSeriesCategory = (docTypeRaw: unknown): 'SALES' | 'INVENTORY' | 'CASH' => {
                      const dt = normalizeDocumentType(docTypeRaw);
                      if (dt === 'TICKET' || dt === 'CREDIT_NOTE' || dt === 'REFUND' || dt === 'SALE') return 'SALES';
-                     if (dt.startsWith('INVENTORY') || dt === 'TRANSFER' || dt === 'ADJUSTMENT') return 'INVENTORY';
+                     if (dt.includes('INVENT') || dt.includes('ADJUST') || dt.includes('TRANSFER')) return 'INVENTORY';
                      return 'CASH';
                   };
                   const visibleSeries = seriesList.filter((series) => {
@@ -1331,7 +1374,7 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
                      ? `${ticketSeries.prefix}${ticketSeries.nextNumber.toString().padStart(ticketSeries.padding || 1, '0')}`
                      : 'Sin asignar';
                   const hasErpSeries = seriesList.some((s: any) => String(s?.source || '').toUpperCase() === 'ERP_TERMINAL_CONFIG');
-                  const terminalLabel = activeTerminalConfig?.name || activeTerminalConfig?.config?.terminal_name || activeTerminalConfig?.station_number || 'Local';
+                  const terminalLabel = resolveTerminalLabel(activeTerminalId || terminalId);
                   const salesCount = seriesList.filter((s) => getSeriesCategory((s as any).documentType) === 'SALES').length;
                   const invCount = seriesList.filter((s) => getSeriesCategory((s as any).documentType) === 'INVENTORY').length;
                   const cashCount = seriesList.filter((s) => getSeriesCategory((s as any).documentType) === 'CASH').length;
@@ -1431,7 +1474,8 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
                                              type="button"
                                              onClick={() => setEditingSeries({ ...series })}
                                              aria-label={`Editar ${series.name}`}
-                                             className="rounded-lg p-1.5 text-gray-400 transition hover:bg-blue-50 hover:text-blue-600"
+                                             style={{ backgroundColor: '#ffffff' }}
+                                             className="rounded-lg border border-blue-200 bg-white p-1.5 text-blue-600 shadow-sm transition hover:bg-blue-50"
                                           >
                                              <Edit2 size={14} />
                                           </button>
@@ -1439,7 +1483,8 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
                                              type="button"
                                              onClick={() => handleDeleteSeries(series.id)}
                                              aria-label={`Eliminar ${series.name}`}
-                                             className="rounded-lg p-1.5 text-gray-400 transition hover:bg-red-50 hover:text-red-500"
+                                             style={{ backgroundColor: '#ffffff' }}
+                                             className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 shadow-sm transition hover:bg-rose-50"
                                           >
                                              <Trash2 size={14} />
                                           </button>
@@ -2047,8 +2092,9 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
                                                          type="button"
                                                          onClick={() => handleDeleteRange(range.id)}
                                                          disabled={!canDeleteRange}
+                                                         style={{ backgroundColor: '#ffffff' }}
                                                          title={canDeleteRange ? 'Eliminar autorización' : 'No se puede eliminar un rango con comprobantes consumidos'}
-                                                         className={`rounded-lg p-1.5 transition ${canDeleteRange ? 'text-gray-400 hover:bg-red-50 hover:text-red-500' : 'text-gray-200 cursor-not-allowed'}`}
+                                                         className={`rounded-lg border p-1.5 shadow-sm transition ${canDeleteRange ? 'border-rose-200 bg-white text-rose-600 hover:bg-rose-50' : 'border-gray-200 bg-white text-gray-300 cursor-not-allowed'}`}
                                                       >
                                                          <Trash2 size={15} />
                                                       </button>
@@ -2131,7 +2177,7 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
                                  <div className="grid gap-4 md:grid-cols-6">
                                     <div>
                                        <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">Terminal</p>
-                                       <p className="mt-1 font-black text-gray-800">{allocation.terminalId || 'Esta caja'}</p>
+                                       <p className="mt-1 font-black text-gray-800">{resolveTerminalLabel(allocation.terminalId)}</p>
                                     </div>
                                     <div>
                                        <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">Bloque</p>
