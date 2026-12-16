@@ -488,6 +488,8 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
    const [localFiscalBuffers, setLocalFiscalBuffers] = useState<LocalFiscalBuffer[]>([]);
    const [activeTerminalId, setActiveTerminalId] = useState('');
    const [fiscalRangeDetail, setFiscalRangeDetail] = useState<FiscalRangeDGII | null>(null);
+   const [seriesCategoryFilter, setSeriesCategoryFilter] = useState<'ALL' | 'SALES' | 'INVENTORY' | 'CASH'>('ALL');
+   const [seriesSearch, setSeriesSearch] = useState('');
 
    const [transactions, setTransactions] = useState<Transaction[]>([]);
    const credentialMetaRequestSeq = useRef(0);
@@ -1305,80 +1307,166 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
          <div className="flex-1 overflow-hidden p-8">
             <div className="max-w-6xl mx-auto h-full overflow-y-auto custom-scrollbar">
 
-               {activeSubTab === 'SERIES' && (
-                  <div className="space-y-6 animate-in slide-in-from-bottom-4">
-                     <div className="flex justify-between items-center px-2">
-                        <h2 className="text-lg font-bold text-gray-800 uppercase tracking-widest text-xs opacity-50">Secuencias por Tipo</h2>
-                        <button
-                           onClick={handleAddNewSeries}
-                           className="px-6 py-2.5 bg-blue-600 text-white rounded-xl font-bold shadow-lg hover:bg-blue-700 flex items-center gap-2 active:scale-95 transition-all"
-                        >
-                           <Plus size={20} /> Nueva Serie
-                        </button>
+               {activeSubTab === 'SERIES' && (() => {
+                  const getSeriesCategory = (docTypeRaw: unknown): 'SALES' | 'INVENTORY' | 'CASH' => {
+                     const dt = normalizeDocumentType(docTypeRaw);
+                     if (dt === 'TICKET' || dt === 'CREDIT_NOTE' || dt === 'REFUND' || dt === 'SALE') return 'SALES';
+                     if (dt.startsWith('INVENTORY') || dt === 'TRANSFER' || dt === 'ADJUSTMENT') return 'INVENTORY';
+                     return 'CASH';
+                  };
+                  const visibleSeries = seriesList.filter((series) => {
+                     const cat = getSeriesCategory((series as any).documentType);
+                     if (seriesCategoryFilter !== 'ALL' && cat !== seriesCategoryFilter) return false;
+                     const q = seriesSearch.trim().toLowerCase();
+                     if (q) {
+                        const docType = normalizeDocumentType((series as any).documentType);
+                        const label = DOCUMENT_TYPE_CONFIG[docType]?.label || docType;
+                        const haystack = `${series.prefix || ''} ${series.name || ''} ${label}`.toLowerCase();
+                        if (!haystack.includes(q)) return false;
+                     }
+                     return true;
+                  });
+                  const ticketSeries = seriesList.find((s) => normalizeDocumentType((s as any).documentType) === 'TICKET');
+                  const nextTicketCode = ticketSeries
+                     ? `${ticketSeries.prefix}${ticketSeries.nextNumber.toString().padStart(ticketSeries.padding || 1, '0')}`
+                     : 'Sin asignar';
+                  const hasErpSeries = seriesList.some((s: any) => String(s?.source || '').toUpperCase() === 'ERP_TERMINAL_CONFIG');
+                  const terminalLabel = activeTerminalConfig?.name || activeTerminalConfig?.config?.terminal_name || activeTerminalConfig?.station_number || 'Local';
+                  const salesCount = seriesList.filter((s) => getSeriesCategory((s as any).documentType) === 'SALES').length;
+                  const invCount = seriesList.filter((s) => getSeriesCategory((s as any).documentType) === 'INVENTORY').length;
+                  const cashCount = seriesList.filter((s) => getSeriesCategory((s as any).documentType) === 'CASH').length;
+
+                  return (
+                  <div className="space-y-4 animate-in slide-in-from-bottom-4 pb-10">
+                     {/* KPIs compactos */}
+                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                        <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
+                           <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Terminal Activa</p>
+                           <p className="mt-0.5 truncate text-sm font-black text-gray-900">{terminalLabel}</p>
+                        </div>
+                        <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
+                           <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Series Asignadas</p>
+                           <p className="mt-0.5 text-sm font-black text-gray-900 tabular-nums">{seriesList.length} activas</p>
+                        </div>
+                        <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
+                           <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Próximo Ticket</p>
+                           <p className="mt-0.5 truncate font-mono text-sm font-black text-blue-600">{nextTicketCode}</p>
+                        </div>
+                        <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
+                           <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Estado Sync ERP</p>
+                           <p className={`mt-0.5 text-sm font-black ${hasErpSeries ? 'text-emerald-600' : 'text-amber-600'}`}>
+                              {hasErpSeries ? 'Sincronizado' : 'Local'}
+                           </p>
+                        </div>
                      </div>
 
+                     {/* Barra de filtros, búsqueda y acción */}
+                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
+                           {[
+                              { id: 'ALL' as const, label: `Todas (${seriesList.length})` },
+                              { id: 'SALES' as const, label: `Ventas y Notas (${salesCount})` },
+                              { id: 'INVENTORY' as const, label: `Inventario (${invCount})` },
+                              { id: 'CASH' as const, label: `Caja / Tesorería (${cashCount})` },
+                           ].map((pill) => (
+                              <button
+                                 key={pill.id}
+                                 type="button"
+                                 onClick={() => setSeriesCategoryFilter(pill.id)}
+                                 className={`rounded-lg px-3 py-1.5 transition ${
+                                    seriesCategoryFilter === pill.id
+                                       ? 'bg-blue-600 text-white shadow-sm'
+                                       : 'border border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100'
+                                 }`}
+                              >
+                                 {pill.label}
+                              </button>
+                           ))}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                           <input
+                              type="text"
+                              value={seriesSearch}
+                              onChange={(e) => setSeriesSearch(e.target.value)}
+                              placeholder="Buscar prefijo o tipo..."
+                              className="h-9 w-52 rounded-xl border border-gray-200 bg-gray-50 px-3 text-xs font-semibold text-gray-800 outline-none focus:border-blue-500 focus:bg-white"
+                           />
+                           <button
+                              type="button"
+                              onClick={handleAddNewSeries}
+                              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-black text-white shadow-sm transition hover:bg-blue-700 active:scale-95"
+                           >
+                              <Plus size={16} /> Nueva Serie
+                           </button>
+                        </div>
+                     </div>
 
-                     {/* Group by Document Type */}
-                     {documentTypesToRender.map(docType => {
-                        const typeSeries = seriesList.filter(s => normalizeDocumentType((s as any).documentType) === docType);
+                     {/* Grid moderno 2-3 columnas */}
+                     {visibleSeries.length > 0 ? (
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                           {visibleSeries.map((series) => {
+                              const docType = normalizeDocumentType((series as any).documentType);
+                              const typeConfig = DOCUMENT_TYPE_CONFIG[docType] || {
+                                 label: `Tipo ${docType}`,
+                                 icon: FileText,
+                                 color: 'slate',
+                              };
+                              const nextFormatted = `${series.prefix}${series.nextNumber.toString().padStart(series.padding || 1, '0')}`;
+                              const originLabel = String((series as any)?.source || '').toUpperCase() === 'ERP_TERMINAL_CONFIG' ? 'ERP' : 'Local';
 
-                        // Skip if no series for this type
-                        if (typeSeries.length === 0) return null;
-
-                        const config = DOCUMENT_TYPE_CONFIG[docType] || {
-                           label: `Tipo ${docType}`,
-                           icon: FileText,
-                           color: 'slate'
-                        };
-
-                        const Icon = config.icon;
-
-
-                        return (
-                           <div key={docType} className="space-y-4">
-                              <div className="flex items-center gap-3 px-2">
-                                 <div className={`p-2 rounded-lg bg-${config.color}-50 text-${config.color}-600`}>
-                                    <Icon size={20} />
-                                 </div>
-                                 <h3 className="font-bold text-gray-700">{config.label}</h3>
-                                 <span className="text-xs text-gray-400">({typeSeries.length} serie{typeSeries.length !== 1 ? 's' : ''})</span>
-                              </div>
-
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                 {typeSeries.map((series) => (
-                                    <div key={series.id} className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm hover:shadow-md transition-all flex justify-between items-center group">
-                                       <div className="flex items-center gap-3">
-                                          <div className={`w-10 h-10 bg-${config.color}-50 text-${config.color}-600 rounded-lg flex items-center justify-center font-bold text-xs`}>{series.prefix}</div>
-                                          <div>
-                                             <h4 className="font-bold text-gray-800 text-sm">{series.name}</h4>
-                                             <p className="text-xs text-gray-400">Próximo: <span className="font-mono font-bold text-blue-600">{series.prefix}{series.nextNumber.toString().padStart(series.padding || 1, '0')}</span></p>
-                                          </div>
-                                       </div>
-                                       <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-all">
+                              return (
+                                 <div
+                                    key={series.id}
+                                    className="flex flex-col justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm transition hover:border-blue-300 hover:shadow-md"
+                                 >
+                                    <div className="flex items-start justify-between gap-2">
+                                       <span className="inline-flex items-center rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 font-mono text-xs font-black text-blue-700">
+                                          {series.prefix}
+                                       </span>
+                                       <div className="flex items-center gap-1">
+                                          <span className="rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-[10px] font-bold text-gray-500">
+                                             {typeConfig.label}
+                                          </span>
                                           <button
+                                             type="button"
                                              onClick={() => setEditingSeries({ ...series })}
-                                             className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg"
+                                             aria-label={`Editar ${series.name}`}
+                                             className="rounded-lg p-1.5 text-gray-400 transition hover:bg-blue-50 hover:text-blue-600"
                                           >
-                                             <Edit2 size={16} />
+                                             <Edit2 size={14} />
                                           </button>
                                           <button
+                                             type="button"
                                              onClick={() => handleDeleteSeries(series.id)}
-                                             className="p-2 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg"
+                                             aria-label={`Eliminar ${series.name}`}
+                                             className="rounded-lg p-1.5 text-gray-400 transition hover:bg-red-50 hover:text-red-500"
                                           >
-                                             <Trash2 size={16} />
+                                             <Trash2 size={14} />
                                           </button>
                                        </div>
                                     </div>
-                                 ))}
-                                 {typeSeries.length === 0 && (
-                                    <div className="col-span-full py-8 text-center text-gray-400 text-sm italic">No hay series configuradas para este tipo</div>
-                                 )}
-                              </div>
-                           </div>
-                        );
-                     })}
+                                    <div>
+                                       <h4 className="truncate text-sm font-black text-gray-900">{series.name}</h4>
+                                       <p className="mt-0.5 text-[11px] font-medium text-gray-400">
+                                          Longitud correlativo: {series.padding || 1} dígitos · Origen {originLabel}
+                                       </p>
+                                    </div>
+                                    <div className="flex items-center justify-between border-t border-gray-100 pt-2.5 text-xs">
+                                       <span className="font-bold text-gray-400">Próximo número</span>
+                                       <span className="font-mono font-black text-blue-600">{nextFormatted}</span>
+                                    </div>
+                                 </div>
+                              );
+                           })}
+                        </div>
+                     ) : (
+                        <div className="rounded-2xl border border-dashed border-gray-200 bg-white py-10 text-center text-sm font-medium text-gray-400">
+                           No hay series internas que coincidan con el filtro actual.
+                        </div>
+                     )}
                   </div>
-               )}
+                  );
+               })()}
 
                {activeSubTab === 'FISCAL_POOL' && (
                   <div className="space-y-8 animate-in slide-in-from-bottom-4">
@@ -1830,235 +1918,181 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
 
                      </section>
 
-                     {/* CONSUMPTION DASHBOARD */}
-                     <section className="bg-slate-900 rounded-[2.5rem] p-8 text-white shadow-xl relative overflow-hidden">
-                        <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl -mr-10 -mt-10"></div>
-                        <div className="relative z-10">
-                           <div className="flex justify-between items-end mb-8">
-                              <div>
-                                 <h3 className="text-xs font-black text-indigo-400 uppercase tracking-[0.2em] mb-2">Auditoría de Consumo Acumulado</h3>
-                                 <p className="text-2xl font-black">NCF Consumidos por Tipo</p>
-                              </div>
-                              <div className="p-3 bg-white/5 rounded-2xl border border-white/10">
-                                 <BarChart3 size={24} className="text-indigo-400" />
-                              </div>
+                     {/* SECCIÓN ÚNICA UNIFICADA: Consumo y Autorizaciones DGII Vigentes */}
+                     <section className="rounded-3xl border border-gray-200 bg-white shadow-sm overflow-hidden mb-16">
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-6 py-4">
+                           <div>
+                              <h2 className="text-lg font-black text-gray-800">Consumo y Autorizaciones DGII Vigentes</h2>
+                              <p className="text-xs text-gray-500">
+                                 Vista unificada por tipo fiscal: bloque asignado a la terminal, consumidos, disponibles y vencimiento.
+                              </p>
                            </div>
-
-                           <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
-                              {SUPPORTED_FISCAL_CODES.map(type => {
-                                 const allocationDetails = allocationStatsByType.get(type);
-                                 const consumed = fiscalConsumption[type] || 0;
-                                 const range = fiscalRanges.find(r => r.type === type);
-                                 const totalAuthorized = allocationDetails
-                                    ? (allocationDetails.allocation.reservedEnd - allocationDetails.allocation.reservedStart + 1)
-                                    : range ? (range.endNumber - range.startNumber + 1) : 0;
-                                 const color = type === 'B01' || type === 'E31'
-                                    ? 'text-blue-400'
-                                    : type === 'B02' || type === 'E32'
-                                       ? 'text-emerald-400'
-                                       : 'text-purple-400';
-
-                                 const progressPct = totalAuthorized > 0 ? (consumed / totalAuthorized) * 100 : 0;
-
-                                 return (
-                                    <div key={type} className="bg-white/5 p-5 rounded-3xl border border-white/5 hover:bg-white/10 transition-colors">
-                                       <div className="flex justify-between items-start mb-3">
-                                          <span className={`font-black text-sm ${color}`}>{type}</span>
-                                          <Activity size={14} className="opacity-30" />
-                                       </div>
-                                       <p className="text-3xl font-mono font-black leading-none mb-1">{consumed.toLocaleString()}</p>
-                                       <p className="text-[10px] font-bold text-slate-500 uppercase tracking-tighter">
-                                          {allocationDetails ? 'Consumidos del Bloque' : 'Emitidos Totales'}
-                                       </p>
-                                       {allocationDetails && (
-                                          <div className="mt-3 space-y-1 text-[10px] font-bold text-slate-300">
-                                             <p>Bloque {allocationDetails.allocation.reservedStart.toLocaleString()} - {allocationDetails.allocation.reservedEnd.toLocaleString()}</p>
-                                             <p>Próximo {allocationDetails.currentNumber <= allocationDetails.allocation.reservedEnd ? allocationDetails.currentNumber.toLocaleString() : 'Agotado'}</p>
-                                          </div>
-                                       )}
-                                       {totalAuthorized > 0 && (
-                                          <div className="mt-4">
-                                             <div className="w-full h-1 bg-white/10 rounded-full overflow-hidden">
-                                                <div
-                                                   className={`h-full ${color.replace('text-', 'bg-')}`}
-                                                   style={{ width: `${Math.min(progressPct, 100)}%` }}
-                                                ></div>
-                                             </div>
-                                             <p className="text-[9px] text-slate-400 mt-1 font-bold">
-                                                {progressPct.toFixed(1)}% {allocationDetails ? 'del bloque terminal' : 'del pool'}
-                                             </p>
-                                          </div>
-                                       )}
-                                    </div>
-                                 )
-                              })}
-                           </div>
+                           <button
+                              type="button"
+                              onClick={() => fiscalCompliance.mode !== 'NONE' && setIsAddingRange(true)}
+                              disabled={fiscalCompliance.mode === 'NONE'}
+                              className={`px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 transition-all ${
+                                 fiscalCompliance.mode === 'NONE'
+                                    ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                                    : 'bg-indigo-600 text-white shadow-sm hover:bg-indigo-700 active:scale-95'
+                              }`}
+                           >
+                              <Plus size={16} /> {fiscalCompliance.mode === 'NONE' ? 'No Fiscal' : 'Cargar Nuevo Rango'}
+                           </button>
                         </div>
-                     </section>
 
-                     <div className="flex justify-between items-center px-2">
-                        <div>
-                           <h2 className="text-xl font-bold text-gray-800">Autorizaciones DGII Vigentes</h2>
-                           <p className="text-sm text-gray-500">Administra los rangos aprobados en tu oficina virtual.</p>
-                        </div>
-                        <button
-                           onClick={() => fiscalCompliance.mode !== 'NONE' && setIsAddingRange(true)}
-                           disabled={fiscalCompliance.mode === 'NONE'}
-                           className={`px-6 py-2.5 rounded-xl font-bold shadow-lg flex items-center gap-2 active:scale-95 transition-all ${
-                              fiscalCompliance.mode === 'NONE'
-                                 ? 'bg-slate-200 text-slate-500 cursor-not-allowed shadow-none'
-                                 : 'bg-indigo-600 text-white hover:bg-indigo-700'
-                           }`}
-                        >
-                           <Plus size={20} /> {fiscalCompliance.mode === 'NONE' ? 'No Fiscal' : 'Cargar Nuevo Rango'}
-                        </button>
-                     </div>
-
-                     <div className="grid grid-cols-1 gap-4 pb-20">
-                        {fiscalCompliance.mode === 'NONE' && (
-                           <div className="bg-slate-900 text-white p-6 rounded-3xl border-2 border-slate-800 shadow-sm">
-                              <div className="flex flex-col md:flex-row justify-between gap-6">
-                                 <div className="flex items-center gap-4">
-                                    <div className="p-4 rounded-2xl bg-white/10 text-white">
-                                       <ShieldCheck size={28} />
+                        {fiscalCompliance.mode === 'NONE' ? (
+                           <div className="p-6">
+                              <div className="bg-slate-900 text-white p-5 rounded-2xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                                 <div className="flex items-center gap-3">
+                                    <div className="p-3 rounded-xl bg-white/10 text-white">
+                                       <ShieldCheck size={22} />
                                     </div>
                                     <div>
-                                       <div className="flex items-center gap-2">
-                                          <span className="px-2 py-0.5 bg-white text-slate-900 text-[10px] font-black rounded uppercase">No Fiscal</span>
-                                          <h3 className="font-black text-lg">Modo sin comprobantes fiscales</h3>
-                                       </div>
-                                       <p className="text-xs text-slate-300 mt-1">Esta terminal emite documentos internos y no requiere lotes DGII/NCF.</p>
+                                       <span className="px-2 py-0.5 bg-white text-slate-900 text-[10px] font-black rounded uppercase">No Fiscal</span>
+                                       <h3 className="font-black text-base mt-1">Modo sin comprobantes fiscales</h3>
+                                       <p className="text-xs text-slate-300">Esta terminal emite documentos internos y no requiere lotes DGII/NCF.</p>
                                     </div>
-                                 </div>
-                                 <div className="md:max-w-sm rounded-2xl bg-white/10 border border-white/10 px-5 py-4">
-                                    <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Estado del lote</p>
-                                    <p className="mt-1 font-black">No aplica</p>
                                  </div>
                               </div>
                            </div>
-                        )}
-                        {fiscalRanges.map(range => {
-                           const allocationDetails = allocationStatsByType.get(range.type);
-                           const rawUsedInCajas = Math.max(0, range.currentGlobal - (range.startNumber - 1));
-                           const totalAutorizado = Math.max(0, range.endNumber - range.startNumber + 1);
-                           const usedInCajas = totalAutorizado > 0 ? Math.min(rawUsedInCajas, totalAutorizado) : 0;
-                           const progress = totalAutorizado > 0 ? Math.min((usedInCajas / totalAutorizado) * 100, 100) : 0;
-                           const disponiblesEnServidor = Math.max(0, totalAutorizado - usedInCajas);
-                           const canDeleteRange = rawUsedInCajas === 0;
-                           const terminalTotal = allocationDetails
-                              ? Math.max(0, allocationDetails.allocation.reservedEnd - allocationDetails.allocation.reservedStart + 1)
-                              : 0;
-                           const terminalReserveAlert = allocationDetails
-                              ? getFiscalReserveAlert(allocationDetails.remaining, terminalTotal, fiscalCompliance)
-                              : null;
+                        ) : (
+                           <>
+                              <div className="overflow-x-auto">
+                                 <table className="w-full min-w-[840px] border-collapse text-left text-xs tabular-nums">
+                                    <thead className="border-b border-gray-100 bg-slate-50 text-[10px] font-black uppercase tracking-wider text-gray-500">
+                                       <tr>
+                                          <th className="px-4 py-3">Tipo</th>
+                                          <th className="px-4 py-3">Bloque / Rango</th>
+                                          <th className="px-4 py-3 text-right">Próximo</th>
+                                          <th className="px-4 py-3 text-right">Consumidos</th>
+                                          <th className="px-4 py-3 text-right">Disponibles</th>
+                                          <th className="px-4 py-3">Uso</th>
+                                          <th className="px-4 py-3">Vencimiento</th>
+                                          <th className="px-4 py-3 text-center">Estado</th>
+                                          <th className="px-4 py-3 text-right">Acciones</th>
+                                       </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-gray-100">
+                                       {fiscalRanges.map((range) => {
+                                          const allocationDetails = allocationStatsByType.get(range.type);
+                                          const rawUsedInCajas = Math.max(0, range.currentGlobal - (range.startNumber - 1));
+                                          const totalAutorizado = Math.max(0, range.endNumber - range.startNumber + 1);
+                                          const usedInCajas = totalAutorizado > 0 ? Math.min(rawUsedInCajas, totalAutorizado) : 0;
+                                          const disponiblesEnServidor = Math.max(0, totalAutorizado - usedInCajas);
+                                          const canDeleteRange = rawUsedInCajas === 0;
 
-                           return (
-                              <div key={range.id} className={`bg-white p-6 rounded-3xl border-2 transition-all ${range.isActive ? 'border-gray-100 shadow-sm' : 'border-dashed border-gray-200 opacity-60'}`}>
-                                 <div className="flex flex-col md:flex-row justify-between gap-6 mb-6">
-                                    <div className="flex items-center gap-4">
-                                       <div className={`p-4 rounded-2xl ${range.isActive ? 'bg-indigo-50 text-indigo-600' : 'bg-gray-100 text-gray-400'}`}>
-                                          <Landmark size={28} />
-                                       </div>
-                                          <div>
-                                             <div className="flex items-center gap-2">
-                                                 <span className="px-2 py-0.5 bg-indigo-600 text-white text-[10px] font-black rounded uppercase">{range.type}</span>
-                                                {allocationDetails && (
-                                                   <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-black rounded uppercase">Bloque Terminal</span>
-                                                )}
-                                                 <h3 className="font-black text-gray-800 text-lg">{range.prefix}-XXXXXXX</h3>
-                                              </div>
-                                          <p className="text-xs text-gray-400 flex items-center gap-1 mt-1"><Calendar size={12} /> Vence: {formatFiscalDate(range.expiryDate)}</p>
-                                       </div>
-                                    </div>
-
-                                    <div className="flex-1 md:max-w-md">
-                                       <div className="flex justify-between text-xs font-bold text-gray-500 uppercase mb-2">
-                                          <span>Distribución a Terminales</span>
-                                          <span className="text-indigo-600">{usedInCajas.toLocaleString()} / {totalAutorizado.toLocaleString()}</span>
-                                       </div>
-                                       <div className="h-3 bg-gray-100 rounded-full overflow-hidden border border-gray-200">
-                                          <div className="h-full bg-indigo-600 transition-all duration-1000" style={{ width: `${progress}%` }}></div>
-                                       </div>
-                                    </div>
-
-                                    <div className="flex items-center gap-3">
-                                       <button
-                                          onClick={() => handleToggleRange(range.id)}
-                                          className={`w-12 h-6 rounded-full relative transition-colors ${range.isActive ? 'bg-green-500' : 'bg-gray-300'}`}
-                                       >
-                                          <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${range.isActive ? 'left-7' : 'left-1'}`} />
-                                       </button>
-                                       <button
-                                          onClick={() => handleDeleteRange(range.id)}
-                                          disabled={!canDeleteRange}
-                                          title={canDeleteRange ? 'Eliminar autorización' : 'No se puede eliminar un rango con comprobantes consumidos'}
-                                          className={`p-2 transition-colors ${canDeleteRange ? 'text-gray-400 hover:text-red-500' : 'text-gray-200 cursor-not-allowed'}`}
-                                       >
-                                          <Trash2 size={20} />
-                                       </button>
-                                    </div>
-                                 </div>
-
-                                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-4 border-t border-gray-100">
-                                    <div><p className="text-[10px] text-gray-400 uppercase font-bold">Rango Inicio</p><p className="font-mono font-bold text-gray-700">{range.startNumber}</p></div>
-                                    <div><p className="text-[10px] text-gray-400 uppercase font-bold">Rango Fin</p><p className="font-mono font-bold text-gray-700">{range.endNumber}</p></div>
-                                    <div>
-                                       <p className="text-[10px] text-gray-400 uppercase font-bold">Reserva Restante Pool</p>
-                                       <p className={`font-black ${disponiblesEnServidor < (totalAutorizado * 0.1) ? 'text-red-600' : 'text-emerald-600'}`}>
-                                          {disponiblesEnServidor.toLocaleString()}
-                                       </p>
-                                    </div>
-                                    <div className="text-right">
-                                       <button
-                                          onClick={() => setFiscalRangeDetail(range)}
-                                          className="text-[10px] font-black text-blue-600 uppercase hover:underline flex items-center gap-1 justify-end"
-                                       >
-                                          Ver Detalle de Cajas <ChevronRight size={10} />
-                                       </button>
-                                    </div>
-                                 </div>
-
-                                 {allocationDetails && (
-                                    <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-4 rounded-2xl border border-emerald-100 bg-emerald-50/60 p-4">
-                                       <div>
-                                          <p className="text-[10px] text-emerald-700 uppercase font-bold">Bloque Terminal</p>
-                                          <p className="font-mono font-bold text-emerald-900">
-                                             {allocationDetails.allocation.reservedStart.toLocaleString()} - {allocationDetails.allocation.reservedEnd.toLocaleString()}
-                                          </p>
-                                       </div>
-                                       <div>
-                                          <p className="text-[10px] text-emerald-700 uppercase font-bold">Próximo</p>
-                                          <p className="font-mono font-bold text-emerald-900">
-                                             {allocationDetails.currentNumber <= allocationDetails.allocation.reservedEnd
+                                          const blockStart = allocationDetails ? allocationDetails.allocation.reservedStart : range.startNumber;
+                                          const blockEnd = allocationDetails ? allocationDetails.allocation.reservedEnd : range.endNumber;
+                                          const blockTotal = Math.max(0, blockEnd - blockStart + 1);
+                                          const consumed = allocationDetails ? allocationDetails.consumed : (fiscalConsumption[range.type] || usedInCajas);
+                                          const remaining = allocationDetails ? allocationDetails.remaining : disponiblesEnServidor;
+                                          const progressPct = blockTotal > 0 ? Math.min((consumed / blockTotal) * 100, 100) : 0;
+                                          const nextNumber = allocationDetails
+                                             ? (allocationDetails.currentNumber <= blockEnd
                                                 ? `${range.prefix}${allocationDetails.currentNumber.toString().padStart(8, '0')}`
-                                                : 'Agotado'}
-                                          </p>
-                                       </div>
-                                       <div>
-                                          <p className="text-[10px] text-emerald-700 uppercase font-bold">Consumidos Terminal</p>
-                                          <p className="font-black text-emerald-900">{allocationDetails.consumed.toLocaleString()}</p>
-                                       </div>
-                                       <div>
-                                          <p className="text-[10px] text-emerald-700 uppercase font-bold">Restantes Terminal</p>
-                                          <p className="font-black text-emerald-900">{allocationDetails.remaining.toLocaleString()}</p>
-                                       </div>
-                                    </div>
-                                 )}
+                                                : 'Agotado')
+                                             : `${range.prefix}${Math.max(range.startNumber, range.currentGlobal).toString().padStart(8, '0')}`;
 
-                                 {terminalReserveAlert && (
-                                    <div className={`mt-4 flex items-start gap-3 rounded-2xl border px-4 py-3 text-sm font-bold ${
-                                       terminalReserveAlert.tone === 'critical'
-                                          ? 'border-rose-200 bg-rose-50 text-rose-700'
-                                          : 'border-amber-200 bg-amber-50 text-amber-800'
-                                    }`}>
-                                       <AlertTriangle size={18} className="mt-0.5 shrink-0" />
-                                       <span>{terminalReserveAlert.message}</span>
-                                    </div>
-                                 )}
+                                          return (
+                                             <tr key={range.id} className={`transition hover:bg-slate-50/70 ${range.isActive ? '' : 'opacity-55'}`}>
+                                                <td className="px-4 py-3">
+                                                   <div className="flex items-center gap-1.5">
+                                                      <span className="rounded bg-indigo-600 px-2 py-0.5 text-[10px] font-black text-white">{range.type}</span>
+                                                      {allocationDetails && (
+                                                         <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-black text-emerald-700">Bloque</span>
+                                                      )}
+                                                   </div>
+                                                </td>
+                                                <td className="px-4 py-3 font-mono font-bold text-gray-700">
+                                                   {blockStart.toLocaleString()} — {blockEnd.toLocaleString()}
+                                                </td>
+                                                <td className="px-4 py-3 text-right font-mono font-black text-indigo-700">{nextNumber}</td>
+                                                <td className="px-4 py-3 text-right font-bold text-gray-800">{consumed.toLocaleString()}</td>
+                                                <td className={`px-4 py-3 text-right font-black ${remaining < Math.max(1, blockTotal * 0.1) ? 'text-rose-600' : 'text-emerald-600'}`}>
+                                                   {remaining.toLocaleString()}
+                                                </td>
+                                                <td className="px-4 py-3 w-36">
+                                                   <div className="flex items-center gap-2">
+                                                      <div className="h-1.5 flex-1 rounded-full bg-gray-100 overflow-hidden">
+                                                         <div className="h-full bg-indigo-600" style={{ width: `${progressPct}%` }} />
+                                                      </div>
+                                                      <span className="text-[11px] font-bold text-gray-600">{progressPct.toFixed(1)}%</span>
+                                                   </div>
+                                                </td>
+                                                <td className="px-4 py-3 font-medium text-gray-600">{formatFiscalDate(range.expiryDate)}</td>
+                                                <td className="px-4 py-3 text-center">
+                                                   <button
+                                                      type="button"
+                                                      onClick={() => handleToggleRange(range.id)}
+                                                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase transition ${
+                                                         range.isActive
+                                                            ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                                                            : 'border border-gray-200 bg-gray-100 text-gray-500'
+                                                      }`}
+                                                   >
+                                                      {range.isActive ? 'Activo' : 'Inactivo'}
+                                                   </button>
+                                                </td>
+                                                <td className="px-4 py-3 text-right">
+                                                   <div className="inline-flex items-center gap-1.5">
+                                                      <button
+                                                         type="button"
+                                                         onClick={() => setFiscalRangeDetail(range)}
+                                                         className="rounded-lg border border-gray-200 px-2 py-1 text-[10px] font-black text-blue-600 hover:bg-blue-50"
+                                                      >
+                                                         Detalle
+                                                      </button>
+                                                      <button
+                                                         type="button"
+                                                         onClick={() => handleDeleteRange(range.id)}
+                                                         disabled={!canDeleteRange}
+                                                         title={canDeleteRange ? 'Eliminar autorización' : 'No se puede eliminar un rango con comprobantes consumidos'}
+                                                         className={`rounded-lg p-1.5 transition ${canDeleteRange ? 'text-gray-400 hover:bg-red-50 hover:text-red-500' : 'text-gray-200 cursor-not-allowed'}`}
+                                                      >
+                                                         <Trash2 size={15} />
+                                                      </button>
+                                                   </div>
+                                                </td>
+                                             </tr>
+                                          );
+                                       })}
+                                       {fiscalRanges.length === 0 && (
+                                          <tr>
+                                             <td colSpan={9} className="px-4 py-10 text-center text-sm font-medium text-gray-400">
+                                                No hay autorizaciones DGII cargadas para esta terminal.
+                                             </td>
+                                          </tr>
+                                       )}
+                                    </tbody>
+                                 </table>
                               </div>
-                           );
-                        })}
-                     </div>
+                              {fiscalRanges.map((range) => {
+                                 const allocationDetails = allocationStatsByType.get(range.type);
+                                 const terminalTotal = allocationDetails
+                                    ? Math.max(0, allocationDetails.allocation.reservedEnd - allocationDetails.allocation.reservedStart + 1)
+                                    : 0;
+                                 const terminalReserveAlert = allocationDetails
+                                    ? getFiscalReserveAlert(allocationDetails.remaining, terminalTotal, fiscalCompliance)
+                                    : null;
+                                 if (!terminalReserveAlert) return null;
+                                 return (
+                                    <div
+                                       key={`alert-${range.id}`}
+                                       className={`mx-4 my-3 flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs font-bold ${
+                                          terminalReserveAlert.tone === 'critical'
+                                             ? 'border-rose-200 bg-rose-50 text-rose-700'
+                                             : 'border-amber-200 bg-amber-50 text-amber-800'
+                                       }`}
+                                    >
+                                       <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+                                       <span>{range.type}: {terminalReserveAlert.message}</span>
+                                    </div>
+                                 );
+                              })}
+                           </>
+                        )}
+                     </section>
                   </div>
                )}
 
