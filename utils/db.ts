@@ -29,7 +29,8 @@ import type { DurableDocumentMutation } from '../services/db/DatabaseAdapter';
 const DB_KEY = 'clic_pos_db_v1';
 let initPromise: Promise<any> | null = null;
 const INVENTORY_CLOSE_LOCK_MESSAGE = 'Acción denegada: El inventario a esta fecha ya ha sido cerrado y auditado.';
-const getFiscalSequencePadding = (_type: FiscalDocumentCode): number => 8;
+const getFiscalSequencePadding = (type: FiscalDocumentCode): number =>
+  String(type || '').trim().toUpperCase().startsWith('E') ? 10 : 8;
 // Fiscal allocations already belong to one terminal; reserving local batches creates visible NCF gaps if buffers are reset by sync.
 const FISCAL_ISSUE_BATCH_SIZE = 1;
 const ALLOW_FULL_DEMO_SEED_STORAGE_KEY = 'clic_pos_allow_demo_seed';

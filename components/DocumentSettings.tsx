@@ -816,12 +816,13 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
             const remaining = Math.max(0, allocation.reservedEnd - boundedCurrent + 1);
             const prefix = fiscalRangeDetail.prefix || allocation.prefix || allocation.ncfType;
 
+            const padLength = String(prefix || allocation.ncfType || '').trim().toUpperCase().startsWith('E') ? 10 : 8;
             return {
                allocation,
                prefix,
                currentNumber: boundedCurrent,
                nextLabel: boundedCurrent <= allocation.reservedEnd
-                  ? `${prefix}${boundedCurrent.toString().padStart(8, '0')}`
+                  ? `${prefix}${boundedCurrent.toString().padStart(padLength, '0')}`
                   : 'Agotado',
                total,
                consumed,
@@ -2033,11 +2034,12 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
                                           const consumed = allocationDetails ? allocationDetails.consumed : (fiscalConsumption[range.type] || usedInCajas);
                                           const remaining = allocationDetails ? allocationDetails.remaining : disponiblesEnServidor;
                                           const progressPct = blockTotal > 0 ? Math.min((consumed / blockTotal) * 100, 100) : 0;
+                                          const padLength = String(range.prefix || range.type || '').trim().toUpperCase().startsWith('E') ? 10 : 8;
                                           const nextNumber = allocationDetails
                                              ? (allocationDetails.currentNumber <= blockEnd
-                                                ? `${range.prefix}${allocationDetails.currentNumber.toString().padStart(8, '0')}`
+                                                ? `${range.prefix}${allocationDetails.currentNumber.toString().padStart(padLength, '0')}`
                                                 : 'Agotado')
-                                             : `${range.prefix}${Math.max(range.startNumber, range.currentGlobal).toString().padStart(8, '0')}`;
+                                             : `${range.prefix}${Math.max(range.startNumber, range.currentGlobal).toString().padStart(padLength, '0')}`;
 
                                           return (
                                              <tr key={range.id} className={`transition hover:bg-slate-50/70 ${range.isActive ? '' : 'opacity-55'}`}>
