@@ -469,6 +469,7 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
    const [businessConfig, setBusinessConfig] = useState<BusinessConfig | null>(null);
    const [isSavingFiscalConfig, setIsSavingFiscalConfig] = useState(false);
    const [isTestingProvider, setIsTestingProvider] = useState(false);
+   const [isSyncingFromErp, setIsSyncingFromErp] = useState(false);
    const [isSavingCredential, setIsSavingCredential] = useState(false);
    const [isSavingSupabaseCredential, setIsSavingSupabaseCredential] = useState(false);
    const [isSavingRange, setIsSavingRange] = useState(false);
@@ -493,9 +494,47 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
 
    const [transactions, setTransactions] = useState<Transaction[]>([]);
    const credentialMetaRequestSeq = useRef(0);
+   const hasAutoSyncedFromErp = useRef(false);
+   const loadDataRef = useRef<((preferredConfig?: BusinessConfig | null) => Promise<void>) | null>(null);
+
+   const handleSyncFromErp = async (silent = false) => {
+      if (isSyncingFromErp) return;
+      setIsSyncingFromErp(true);
+      if (!silent) {
+         setFiscalFeedback(null);
+      }
+      try {
+         const refreshedConfig = await syncManager.refreshTerminalResolvedConfig(undefined, {
+            forceRemoteFetch: true,
+            resolvedScopes: ['identity', 'terminal', 'documents'],
+            supplementalMode: 'none',
+         });
+         if (loadDataRef.current) {
+            await loadDataRef.current(refreshedConfig || undefined);
+         }
+         if (!silent) {
+            setFiscalFeedback({
+               kind: 'success',
+               message: refreshedConfig
+                  ? 'Configuración fiscal y series sincronizadas desde ERP.'
+                  : 'No hubo cambios pendientes en la configuración fiscal del ERP.'
+            });
+         }
+      } catch (error: any) {
+         console.warn('⚠️ DocumentSettings: ERP fiscal config sync failed:', error?.message || error);
+         if (!silent) {
+            setFiscalFeedback({
+               kind: 'error',
+               message: error?.message || 'No se pudo sincronizar la configuración fiscal desde ERP.'
+            });
+         }
+      } finally {
+         setIsSyncingFromErp(false);
+      }
+   };
 
    useEffect(() => {
-      const loadData = async () => {
+      const loadData = async (preferredConfig?: BusinessConfig | null) => {
          try {
             console.log('📖 DocumentSettings: Loading series data...');
             const [rawSequences, rawDocumentSeries, rawFiscalRanges, rawTransactions, rawConfig, rawFiscalAllocations, rawLocalFiscalBuffers] = await Promise.all([
@@ -513,7 +552,8 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
 
             const localSeries = normalizeSequenceCollection(rawSequences as any[]);
             const erpDocumentSeries = normalizeSequenceCollection(rawDocumentSeries as any[]);
-            const config = pickRicherConfig(extractConfig(rawConfig), configProp) || extractConfig(rawConfig) || configProp || null;
+            const dbConfig = extractConfig(rawConfig);
+            const config = preferredConfig || dbConfig || pickRicherConfig(dbConfig, configProp) || configProp || null;
             const activeTerminalConfig = findActiveTerminalConfig(config, terminalId);
             const terminalSeries = normalizeSequenceCollection(
                Array.isArray(activeTerminalConfig?.config?.documentSeries)
@@ -585,12 +625,22 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
             setActiveTerminalId('');
          }
       };
+      loadDataRef.current = loadData;
       loadData();
 
-      // Listen for series updates from other terminals
-      const handleSeriesUpdate = () => {
-         console.log('🔔 DocumentSettings: Received series update event, reloading...');
-         loadData();
+      if (!hasAutoSyncedFromErp.current) {
+         hasAutoSyncedFromErp.current = true;
+         void handleSyncFromErp(true);
+      }
+
+      // Listen for series and terminal config updates from sync
+      const handleSeriesUpdate = (event?: Event) => {
+         console.log('🔔 DocumentSettings: Received series/config update event, reloading...');
+         const detailConfig = (event as CustomEvent)?.detail;
+         const nextPreferredConfig = detailConfig && typeof detailConfig === 'object' && Array.isArray((detailConfig as BusinessConfig).terminals)
+            ? detailConfig as BusinessConfig
+            : undefined;
+         void loadData(nextPreferredConfig);
          console.log('📥 Series list refreshed from sync');
       };
 
@@ -598,12 +648,14 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
       window.addEventListener('internalSequencesUpdated', handleSeriesUpdate);
       window.addEventListener('documentSeriesUpdated', handleSeriesUpdate);
       window.addEventListener('fiscalRangesUpdated', handleSeriesUpdate);
+      window.addEventListener('configUpdated', handleSeriesUpdate);
 
       return () => {
          window.removeEventListener('seriesUpdated', handleSeriesUpdate);
          window.removeEventListener('internalSequencesUpdated', handleSeriesUpdate);
          window.removeEventListener('documentSeriesUpdated', handleSeriesUpdate);
          window.removeEventListener('fiscalRangesUpdated', handleSeriesUpdate);
+         window.removeEventListener('configUpdated', handleSeriesUpdate);
       };
    }, [configProp]);
 
@@ -1331,20 +1383,31 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
             <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full text-gray-400 transition-colors"><X size={24} /></button>
          </div>
 
-         <div className="px-8 py-3 bg-white border-b border-gray-100 flex gap-3 shrink-0">
-            <button 
-               onClick={() => setActiveSubTab('SERIES')} 
-               className={`px-5 py-2.5 text-sm font-bold rounded-xl transition-all flex items-center gap-2 outline-none focus:ring-2 focus:ring-blue-500/20 ${activeSubTab === 'SERIES' ? 'bg-blue-50 text-blue-700 shadow-sm border border-blue-200/60' : 'bg-white text-gray-500 hover:bg-gray-50 border border-gray-200 hover:border-gray-300 hover:text-gray-700'}`}
+         <div className="px-8 py-3 bg-white border-b border-gray-100 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex gap-3">
+               <button 
+                  onClick={() => setActiveSubTab('SERIES')} 
+                  className={`px-5 py-2.5 text-sm font-bold rounded-xl transition-all flex items-center gap-2 outline-none focus:ring-2 focus:ring-blue-500/20 ${activeSubTab === 'SERIES' ? 'bg-blue-50 text-blue-700 shadow-sm border border-blue-200/60' : 'bg-white text-gray-500 hover:bg-gray-50 border border-gray-200 hover:border-gray-300 hover:text-gray-700'}`}
+               >
+                  <FileText size={18} />
+                  Secuencias Internas
+               </button>
+               <button 
+                  onClick={() => setActiveSubTab('FISCAL_POOL')} 
+                  className={`px-5 py-2.5 text-sm font-bold rounded-xl transition-all flex items-center gap-2 outline-none focus:ring-2 focus:ring-indigo-500/20 ${activeSubTab === 'FISCAL_POOL' ? 'bg-indigo-50 text-indigo-700 shadow-sm border border-indigo-200/60' : 'bg-white text-gray-500 hover:bg-gray-50 border border-gray-200 hover:border-gray-300 hover:text-gray-700'}`}
+               >
+                  <Landmark size={18} /> 
+                  Pool Fiscal DGII
+               </button>
+            </div>
+            <button
+               type="button"
+               onClick={() => void handleSyncFromErp(false)}
+               disabled={isSyncingFromErp}
+               className="px-4 py-2 text-xs font-bold rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 flex items-center gap-2 transition-colors"
             >
-               <FileText size={18} />
-               Secuencias Internas
-            </button>
-            <button 
-               onClick={() => setActiveSubTab('FISCAL_POOL')} 
-               className={`px-5 py-2.5 text-sm font-bold rounded-xl transition-all flex items-center gap-2 outline-none focus:ring-2 focus:ring-indigo-500/20 ${activeSubTab === 'FISCAL_POOL' ? 'bg-indigo-50 text-indigo-700 shadow-sm border border-indigo-200/60' : 'bg-white text-gray-500 hover:bg-gray-50 border border-gray-200 hover:border-gray-300 hover:text-gray-700'}`}
-            >
-               <Landmark size={18} /> 
-               Pool Fiscal DGII
+               <RotateCcw size={14} className={isSyncingFromErp ? 'animate-spin' : ''} />
+               {isSyncingFromErp ? 'Sincronizando ERP...' : 'Sincronizar ERP'}
             </button>
          </div>
 

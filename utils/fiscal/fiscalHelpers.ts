@@ -199,14 +199,14 @@ export const resolveTerminalFiscalMode = (
   // El modo fiscal resuelto por el ERP es autoritativo. En LEGACY_B,
   // providerId=NONE significa "sin proveedor e-CF", no "sin NCF".
   return firstExplicitFiscalMode(
-    snapshot.fiscalMode,
-    snapshot.fiscal_mode,
     terminalFiscalConfig.fiscalMode,
     terminalFiscalConfig.fiscal_mode,
     terminalFiscalConfig.mode,
     resolvedFiscal.fiscalMode,
     resolvedFiscal.fiscal_mode,
     resolvedFiscal.mode,
+    snapshot.fiscalMode,
+    snapshot.fiscal_mode,
     snapshotConfigFiscal.fiscalMode,
     snapshotConfigFiscal.fiscal_mode,
     snapshotConfigFiscal.mode,
@@ -274,7 +274,9 @@ const getTerminalFiscalProviderConfig = (
   );
   const enabled = normalizeOptionalBoolean(fiscal.enabled);
 
-  if (enabled === false || (hasProviderField && providerId === 'NONE')) {
+  if (explicitMode === 'ECF') {
+    if (!hasProviderField || providerId === 'NONE') return null;
+  } else if (enabled === false || (hasProviderField && providerId === 'NONE')) {
     return { id: 'NONE', enabled: true, environment: 0, displayName: 'Sin proveedor' };
   }
 
@@ -282,7 +284,7 @@ const getTerminalFiscalProviderConfig = (
 
   return {
     id: providerId,
-    enabled: enabled ?? true,
+    enabled: explicitMode === 'ECF' ? true : (enabled ?? true),
     environment: normalizeFiscalEnvironment(fiscal.environment),
     deliveryMode: normalizeFiscalProviderDeliveryMode(
       fiscal.deliveryMode
@@ -593,7 +595,50 @@ export const getEffectiveFiscalComplianceConfig = (
   terminalConfig?: TerminalConfig | null
 ): FiscalComplianceConfig => {
   const base = getFiscalComplianceConfig(config);
+  const explicitMode = resolveTerminalFiscalMode(terminalConfig);
   const terminalProvider = getTerminalFiscalProviderConfig(terminalConfig);
+
+  if (explicitMode === 'NONE') {
+    return {
+      ...base,
+      mode: 'NONE',
+      defaultProvider: 'NONE'
+    };
+  }
+
+  if (explicitMode === 'LEGACY_B') {
+    return {
+      ...base,
+      mode: 'LEGACY_B',
+      defaultProvider: 'NONE'
+    };
+  }
+
+  if (explicitMode === 'ECF') {
+    if (!terminalProvider || terminalProvider.id === 'NONE') {
+      return {
+        ...base,
+        mode: 'ECF',
+      };
+    }
+
+    const fallbackProvider = getFiscalProviderConfig(base, terminalProvider.id);
+    const effectiveProvider: FiscalProviderConfig = {
+      ...fallbackProvider,
+      ...terminalProvider,
+      enabled: true,
+    };
+    const providers = base.providers.some(provider => provider.id === effectiveProvider.id)
+      ? base.providers.map(provider => provider.id === effectiveProvider.id ? effectiveProvider : provider)
+      : [...base.providers, effectiveProvider];
+
+    return {
+      ...base,
+      mode: 'ECF',
+      defaultProvider: effectiveProvider.id,
+      providers,
+    };
+  }
 
   if (!terminalProvider) return base;
 
