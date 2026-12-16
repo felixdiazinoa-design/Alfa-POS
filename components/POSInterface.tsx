@@ -4158,9 +4158,10 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             fiscalRemaining = remaining;
             fiscalTotal = total;
 
+            const padLength = String(localBuffer.prefix || type || '').trim().toUpperCase().startsWith('E') ? 10 : 8;
             setStatus({
                isConnected: true,
-               currentNCF: `${localBuffer.prefix}${current.toString().padStart(8, '0')}`,
+               currentNCF: `${localBuffer.prefix}${current.toString().padStart(padLength, '0')}`,
                remaining,
                expiryDate: localBuffer.expiryDate,
                batteryLevel: 100
@@ -4173,9 +4174,10 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             fiscalRemaining = remaining;
             fiscalTotal = total;
 
+            const padLength = String(prefix || type || '').trim().toUpperCase().startsWith('E') ? 10 : 8;
             setStatus({
                isConnected: true,
-               currentNCF: `${prefix}${current.toString().padStart(8, '0')}`,
+               currentNCF: `${prefix}${current.toString().padStart(padLength, '0')}`,
                remaining,
                expiryDate: String(allocationRange?.expiryDate || ''),
                batteryLevel: 100
