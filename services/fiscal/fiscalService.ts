@@ -1139,6 +1139,35 @@ const buildPosTerminalAuthHeaders = (): Record<string, string> => {
     }
 };
 
+const refreshPosTerminalSession = async (): Promise<boolean> => {
+    try {
+        const { apiSyncAdapter } = await import('../sync/ApiSyncAdapter');
+        return await apiSyncAdapter.refreshErpFiscalSession();
+    } catch {
+        return false;
+    }
+};
+
+const isPosTerminalTokenExpiredLocally = (): boolean => {
+    try {
+        const credentials = readTerminalCredentialsSync();
+        if (!credentials.syncToken) return true;
+        if (!credentials.syncTokenExpiresAt) return false;
+        const expiresAtMs = Date.parse(credentials.syncTokenExpiresAt);
+        return Number.isFinite(expiresAtMs) && expiresAtMs <= Date.now() + 30_000;
+    } catch {
+        return false;
+    }
+};
+
+const buildFiscalRequestInit = (init: RequestInit, localOnly?: boolean): RequestInit => ({
+    ...init,
+    headers: {
+        ...(localOnly ? {} : buildPosTerminalAuthHeaders()),
+        ...(init.headers || {}),
+    },
+});
+
 const requestFiscalJson = async <T extends Record<string, any>>(
     path: string,
     init: RequestInit,
@@ -1148,27 +1177,40 @@ const requestFiscalJson = async <T extends Record<string, any>>(
     const endpoints = options?.delegatedToErp
         ? await buildDelegatedFiscalEndpointCandidates(path)
         : await buildFiscalEndpointCandidates(path, { localOnly: options?.localOnly });
-    const posAuthHeaders = options?.localOnly ? {} : buildPosTerminalAuthHeaders();
-    const requestInit: RequestInit = {
-        ...init,
-        headers: {
-            ...posAuthHeaders,
-            ...(init.headers || {}),
-        },
-    };
+    let refreshedSession = false;
+    if (!options?.localOnly && isPosTerminalTokenExpiredLocally()) {
+        refreshedSession = await refreshPosTerminalSession();
+    }
+    let requestInit = buildFiscalRequestInit(init, options?.localOnly);
     let lastInvalid: { response: FiscalHttpResponse; payload: T } | null = null;
     let lastError: Error | null = null;
     const timeoutMs = isNativeAndroidRuntime() ? 2200 : 5000;
 
+    const executeEndpoint = async (endpoint: string, reqInit: RequestInit) => (
+        isNativeAndroidRuntime()
+            ? await requestFiscalNativeJson<T>(endpoint, reqInit, timeoutMs)
+            : await (async () => {
+                const response = await fetchFiscalWithTimeout(endpoint, reqInit, timeoutMs);
+                const parsed = await readJsonPayload<T>(response);
+                return { response, payload: parsed.payload, rawText: parsed.rawText };
+            })()
+    );
+
     for (const endpoint of endpoints) {
         try {
-            const { response, payload, rawText } = isNativeAndroidRuntime()
-                ? await requestFiscalNativeJson<T>(endpoint, requestInit, timeoutMs)
-                : await (async () => {
-                    const response = await fetchFiscalWithTimeout(endpoint, requestInit, timeoutMs);
-                    const parsed = await readJsonPayload<T>(response);
-                    return { response, payload: parsed.payload, rawText: parsed.rawText };
-                })();
+            let { response, payload, rawText } = await executeEndpoint(endpoint, requestInit);
+
+            if (!options?.localOnly && !refreshedSession && response.status === 401) {
+                refreshedSession = true;
+                const ok = await refreshPosTerminalSession();
+                if (ok) {
+                    requestInit = buildFiscalRequestInit(init, options?.localOnly);
+                    const retried = await executeEndpoint(endpoint, requestInit);
+                    response = retried.response;
+                    payload = retried.payload;
+                    rawText = retried.rawText;
+                }
+            }
 
             if (payload && typeof payload === 'object') {
                 const unsupportedLocalProvider =

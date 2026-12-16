@@ -6179,6 +6179,15 @@ class ApiSyncAdapter {
             return [];
         }
     }
+    public async refreshErpFiscalSession(): Promise<boolean> {
+        try {
+            this.erpAuthToken = null;
+            const target = await this.authenticateOperationalTarget(true, 'sales', 'PUSH_OPERATIONS');
+            return Boolean(target?.token);
+        } catch {
+            return false;
+        }
+    }
 }
 
 /**
