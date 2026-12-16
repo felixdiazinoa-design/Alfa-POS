@@ -25,6 +25,7 @@ import {
 import {
    FISCAL_DOCUMENT_LABELS,
    getFiscalReserveAlert,
+   getEffectiveFiscalComplianceConfig,
    getFiscalComplianceConfig,
    SUPPORTED_FISCAL_CODES
 } from '../utils/fiscal/fiscalHelpers';
@@ -606,7 +607,17 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
 
    const [isAddingRange, setIsAddingRange] = useState(false);
    const [newRange, setNewRange] = useState<Partial<FiscalRangeDGII>>({ type: 'B01', prefix: 'B01', startNumber: 1, endNumber: 1000, expiryDate: '2026-12-31' });
-   const fiscalCompliance = useMemo(() => getFiscalComplianceConfig(businessConfig), [businessConfig]);
+   const activeTerminalConfig = useMemo(
+      () => findActiveTerminalConfig(businessConfig, activeTerminalId || terminalId),
+      [businessConfig, activeTerminalId, terminalId]
+   );
+   const fiscalCompliance = useMemo(
+      () => getEffectiveFiscalComplianceConfig(
+         businessConfig,
+         activeTerminalConfig?.config || activeTerminalConfig
+      ),
+      [businessConfig, activeTerminalConfig]
+   );
    const selectedFiscalProviderConfig = useMemo(
       () => fiscalCompliance.providers.find(provider => provider.id === fiscalCompliance.defaultProvider),
       [fiscalCompliance]

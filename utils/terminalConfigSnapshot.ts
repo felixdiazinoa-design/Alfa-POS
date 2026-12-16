@@ -1780,6 +1780,36 @@ export const applyTerminalConfigSnapshot = (
   const resolvedTerminalFiscalConfig = asObject(
     effectiveResolved.terminalFiscalConfig || effectiveResolved.terminal_fiscal_config
   );
+  const snapshotFiscal = {
+    ...asObject(effectiveFallbackConfig.fiscal),
+    ...asObject(asObject(incomingTerminalConfig.config).fiscal),
+    ...asObject(effectiveResolved.fiscal),
+    ...resolvedTerminalFiscalConfig,
+  } as Record<string, any>;
+  const rawSnapshotProvider = asString(
+    snapshotFiscal.providerId ?? snapshotFiscal.provider_id ?? snapshotFiscal.provider
+  ).toUpperCase();
+  const snapshotFiscalProvider =
+    rawSnapshotProvider === 'POLARIS' || rawSnapshotProvider === 'DIGIFACT' || rawSnapshotProvider === 'NUNEZ'
+      ? rawSnapshotProvider
+      : rawSnapshotProvider === 'NONE'
+        ? 'NONE'
+        : undefined;
+  const snapshotFiscalEnabled = typeof snapshotFiscal.enabled === 'boolean' ? snapshotFiscal.enabled : undefined;
+  const snapshotFiscalEnvRaw = Number(snapshotFiscal.environment);
+  const snapshotFiscalEnv = Number.isInteger(snapshotFiscalEnvRaw) && snapshotFiscalEnvRaw >= 0 && snapshotFiscalEnvRaw <= 3
+    ? (snapshotFiscalEnvRaw as 0 | 1 | 2 | 3)
+    : undefined;
+  const snapshotCredentialKey = asString(snapshotFiscal.credentialKey ?? snapshotFiscal.credential_key) || undefined;
+  const rawDeliveryMode = asString(
+    snapshotFiscal.deliveryMode ?? snapshotFiscal.delivery_mode ?? snapshotFiscal.fiscalDeliveryMode
+  ).toUpperCase();
+  const snapshotDeliveryMode: 'DELEGATED_ERP' | 'LOCAL_DIRECT' | undefined =
+    rawDeliveryMode === 'DELEGATED_ERP' || rawDeliveryMode === 'ERP' || rawDeliveryMode === 'DELEGATED'
+      ? 'DELEGATED_ERP'
+      : rawDeliveryMode === 'LOCAL_DIRECT' || rawDeliveryMode === 'LOCAL'
+        ? 'LOCAL_DIRECT'
+        : undefined;
   const resolvedCatalog = asObject(effectiveResolved.catalog);
   const resolvedTaxes = asArray(effectiveResolved.taxes);
   const resolvedLoyalty = asObject(effectiveResolved.loyalty);
@@ -2509,13 +2539,22 @@ export const applyTerminalConfigSnapshot = (
           ? false
           : fiscalModeFromSnapshot === 'LEGACY_B'
             ? true
-            : terminalTemplate.fiscal.enabled,
+            : snapshotFiscalEnabled ?? (
+              fiscalModeFromSnapshot === 'ECF' && snapshotFiscalProvider && snapshotFiscalProvider !== 'NONE'
+                ? true
+                : terminalTemplate.fiscal.enabled
+            ),
       providerId:
         isNoFiscalMode
           ? 'NONE'
           : fiscalModeFromSnapshot === 'LEGACY_B'
             ? undefined
-            : terminalTemplate.fiscal.providerId,
+            : (snapshotFiscalProvider && snapshotFiscalProvider !== 'NONE'
+              ? snapshotFiscalProvider
+              : terminalTemplate.fiscal.providerId),
+      ...(snapshotFiscalEnv !== undefined ? { environment: snapshotFiscalEnv } : {}),
+      ...(snapshotCredentialKey ? { credentialKey: snapshotCredentialKey } : {}),
+      ...(snapshotDeliveryMode ? { deliveryMode: snapshotDeliveryMode } : {}),
       ...(fiscalModeFromSnapshot ? {
         mode: fiscalModeFromSnapshot,
         fiscalMode: fiscalModeFromSnapshot,
@@ -2756,6 +2795,26 @@ export const applyTerminalConfigSnapshot = (
   }
   if (fiscalModeFromSnapshot) {
     const previousFiscalCompliance = nextConfig.fiscalCompliance || DEFAULT_FISCAL_COMPLIANCE_CONFIG;
+    const baseProviders = Array.isArray(previousFiscalCompliance.providers) && previousFiscalCompliance.providers.length > 0
+      ? previousFiscalCompliance.providers
+      : DEFAULT_FISCAL_COMPLIANCE_CONFIG.providers;
+    const resolvedDefaultProvider = fiscalModeFromSnapshot === 'NONE'
+      ? 'NONE'
+      : snapshotFiscalProvider && snapshotFiscalProvider !== 'NONE'
+        ? snapshotFiscalProvider
+        : previousFiscalCompliance.defaultProvider || DEFAULT_FISCAL_COMPLIANCE_CONFIG.defaultProvider;
+    const mergedProviders = snapshotFiscalProvider && snapshotFiscalProvider !== 'NONE'
+      ? baseProviders.map((provider) =>
+          provider.id === snapshotFiscalProvider
+            ? {
+                ...provider,
+                enabled: snapshotFiscalEnabled ?? true,
+                ...(snapshotFiscalEnv !== undefined ? { environment: snapshotFiscalEnv } : {}),
+                ...(snapshotCredentialKey ? { credentialKey: snapshotCredentialKey } : {}),
+              }
+            : provider
+        )
+      : baseProviders;
     nextConfig.fiscalCompliance = {
       ...DEFAULT_FISCAL_COMPLIANCE_CONFIG,
       ...previousFiscalCompliance,
@@ -2763,9 +2822,8 @@ export const applyTerminalConfigSnapshot = (
       allowLegacyFallback: isNoFiscalMode
         ? false
         : previousFiscalCompliance.allowLegacyFallback ?? DEFAULT_FISCAL_COMPLIANCE_CONFIG.allowLegacyFallback,
-      defaultProvider: fiscalModeFromSnapshot === 'NONE'
-        ? 'NONE'
-        : previousFiscalCompliance.defaultProvider || DEFAULT_FISCAL_COMPLIANCE_CONFIG.defaultProvider,
+      defaultProvider: resolvedDefaultProvider as any,
+      providers: mergedProviders,
     };
     try {
       if (typeof window !== 'undefined') {
