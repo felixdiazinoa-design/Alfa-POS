@@ -423,6 +423,105 @@ export class DurableOutboxRepository {
         }
     }
 
+    async enqueueSaleFiscalCertified(transaction: any): Promise<boolean> {
+        if (!this.database.executeSQL) return false;
+        const transactionId = String(transaction?.id || '').trim();
+        const fiscalStatus = String(transaction?.fiscalSyncStatus || '').trim().toUpperCase();
+        if (!transactionId || fiscalStatus !== 'SYNCED') return false;
+
+        try {
+            const existing = await this.database.executeSQL(
+                `SELECT event_id FROM sync_outbox_v2
+                 WHERE aggregate_id = ? AND event_type = 'SALE_FISCAL_CERTIFIED'
+                 LIMIT 1`,
+                [transactionId]
+            );
+            if (rowsFromResult(existing).length > 0) return false;
+
+            const nowIso = new Date().toISOString();
+            const encf = String(transaction?.electronicNcf || transaction?.ncf || '').trim() || null;
+            const fiscalSyncedAt = String(transaction?.fiscalSyncedAt || '').trim() || nowIso;
+            const payload = {
+                summary: {
+                    transaction_id: transactionId,
+                    display_id: String(transaction?.displayId || transactionId),
+                    ncf: encf,
+                    electronicNcf: encf,
+                    fiscalMode: transaction?.fiscalMode || 'ECF',
+                    fiscalProvider: transaction?.fiscalProvider || 'NUNEZ',
+                    fiscalSyncStatus: 'SYNCED',
+                    fiscalStatusCode: transaction?.fiscalStatusCode ?? 1,
+                    fiscalReferenceId: transaction?.fiscalReferenceId || null,
+                    fiscalSecurityCode: transaction?.fiscalSecurityCode || null,
+                    fiscalQrCode: transaction?.fiscalQrCode || null,
+                    fiscalResponseMessage: transaction?.fiscalResponseMessage || null,
+                    fiscalSyncedAt,
+                },
+                transaction: {
+                    id: transactionId,
+                    displayId: String(transaction?.displayId || transactionId),
+                    terminalId: transaction?.terminalId || null,
+                    ncf: encf,
+                    ncfType: transaction?.ncfType || null,
+                    electronicNcf: encf,
+                    fiscalMode: transaction?.fiscalMode || 'ECF',
+                    fiscalProvider: transaction?.fiscalProvider || 'NUNEZ',
+                    fiscalSyncStatus: 'SYNCED',
+                    fiscalStatusCode: transaction?.fiscalStatusCode ?? 1,
+                    fiscalReferenceId: transaction?.fiscalReferenceId || null,
+                    fiscalSecurityCode: transaction?.fiscalSecurityCode || null,
+                    fiscalQrCode: transaction?.fiscalQrCode || null,
+                    fiscalResponseMessage: transaction?.fiscalResponseMessage || null,
+                    fiscalSyncedAt,
+                },
+            };
+
+            const eventId = uuidv4();
+            await this.database.executeSQL(
+                `INSERT INTO sync_outbox_v2 (
+                    event_id, event_type, aggregate_type, aggregate_id, schema_version,
+                    payload_json, status, attempt_count, created_at, updated_at
+                 ) VALUES (?, 'SALE_FISCAL_CERTIFIED', 'TRANSACTION', ?, 1, ?, 'PENDING', 0, ?, ?)`,
+                [eventId, transactionId, JSON.stringify(payload), nowIso, nowIso]
+            );
+            await this.refreshMetrics();
+            return true;
+        } catch (error) {
+            console.warn('[POS-FISCAL-SYNC] Failed to enqueue SALE_FISCAL_CERTIFIED:', error);
+            return false;
+        }
+    }
+
+    async enqueuePendingCertifiedSales(): Promise<number> {
+        if (!this.database.executeSQL) return 0;
+        try {
+            const result = await this.database.executeSQL(
+                `SELECT doc_id, data FROM documents
+                 WHERE collection_name = 'transactions'
+                   AND upper(COALESCE(json_extract(data, '$.fiscalSyncStatus'), '')) = 'SYNCED'
+                   AND NOT EXISTS (
+                     SELECT 1 FROM sync_outbox_v2 ob
+                     WHERE ob.aggregate_id = documents.doc_id
+                       AND ob.event_type = 'SALE_FISCAL_CERTIFIED'
+                   )
+                 LIMIT 25`
+            );
+            const rows = rowsFromResult(result);
+            let enqueued = 0;
+            for (const row of rows) {
+                try {
+                    const tx = typeof row.data === 'string' ? JSON.parse(row.data) : row.data;
+                    if (await this.enqueueSaleFiscalCertified(tx)) enqueued++;
+                } catch {
+                    // skip malformed row
+                }
+            }
+            return enqueued;
+        } catch {
+            return 0;
+        }
+    }
+
     async refreshMetrics(): Promise<void> {
         if (!this.database.executeSQL) return;
         const result = await this.database.executeSQL(
