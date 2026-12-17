@@ -369,6 +369,7 @@ class BackgroundSyncManager {
 
             const durableBatchActive = isSyncFeatureEnabled('sqlite_outbox_v2');
             if (durableBatchActive) {
+                await durableOutboxRepository.enqueuePendingCertifiedSales().catch(() => 0);
                 const batch = await durableOutboxBatchSender.sendNext();
                 if (batch.retrying > 0) {
                     collectionErrors.push(`sync_outbox_v2: ${batch.retrying} event(s) scheduled for retry`);

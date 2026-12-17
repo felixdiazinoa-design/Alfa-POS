@@ -9326,6 +9326,17 @@ const AppContent: React.FC = () => {
     } catch (historyMirrorError) {
       console.warn('⚠️ Fiscal history mirror update skipped:', historyMirrorError);
     }
+    if (String(nextTransaction?.fiscalSyncStatus || '').trim().toUpperCase() === 'SYNCED') {
+      try {
+        const { durableOutboxRepository } = await import('./services/sync/DurableOutboxRepository');
+        const enqueued = await durableOutboxRepository.enqueueSaleFiscalCertified(nextTransaction);
+        if (enqueued) {
+          backgroundSyncManager.triggerSync().catch(console.error);
+        }
+      } catch (fiscalSyncError) {
+        console.warn('⚠️ Could not enqueue SALE_FISCAL_CERTIFIED:', fiscalSyncError);
+      }
+    }
   }, []);
 
   const correctFiscalDocument = useCallback(async (
