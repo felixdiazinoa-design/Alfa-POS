@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Database from 'better-sqlite3';
-import { SYNC_MONITOR_PAGE_SQL, syncMonitorPageParams, decodeSyncMonitorPage, type SyncMonitorPageRequest } from '../services/db/SyncMonitorPage';
+import {
+    SYNC_MONITOR_PAGE_SQL,
+    SYNC_MONITOR_PAGE_WITH_OUTBOX_SQL,
+    syncMonitorPageParams,
+    decodeSyncMonitorPage,
+    type SyncMonitorPageRequest,
+} from '../services/db/SyncMonitorPage';
+import { DURABLE_OUTBOX_SCHEMA_SQL } from '../services/sync/DurableOutboxSchema';
+import { DurableOutboxRepository } from '../services/sync/DurableOutboxRepository';
 
 function fixture() {
     const db = new Database(':memory:');
@@ -76,5 +84,85 @@ test('catalog edits are searchable by their descriptive label instead of their U
         add('catalogEdits', { id: 'catalog-uuid', label: 'CAMISA A', createdAt: '2026-01-01', syncStatus: 'PENDING' });
         assert.equal(page({ search: 'CAMISA A' }).total, 1);
         assert.equal(page({ search: 'catalog-uuid' }).total, 0);
+    } finally { db.close(); }
+});
+
+test('outbox-aware monitor resolves synced tickets from sync_outbox_v2 and supports SYNCED filter', () => {
+    const db = new Database(':memory:');
+    try {
+        db.exec('CREATE TABLE documents(collection_name TEXT, doc_id TEXT, data TEXT, updatedAt TEXT, PRIMARY KEY(collection_name,doc_id))');
+        db.exec(DURABLE_OUTBOX_SCHEMA_SQL);
+        db.prepare('INSERT INTO documents VALUES(?,?,?,?)').run(
+            'transactions',
+            'tx-1',
+            JSON.stringify({ id: 'tx-1', displayId: 'TCKS001000001', date: '2026-12-17T05:52:00Z', terminalId: 'POS-001' }),
+            '2026-12-17T05:52:00Z'
+        );
+        db.prepare('INSERT INTO documents VALUES(?,?,?,?)').run(
+            'transactions',
+            'tx-2',
+            JSON.stringify({ id: 'tx-2', displayId: 'TCKS001000002', date: '2026-12-17T10:08:00Z', terminalId: 'POS-001', syncStatus: 'PENDING' }),
+            '2026-12-17T10:08:00Z'
+        );
+        db.prepare(`INSERT INTO sync_outbox_v2 (event_id, event_type, aggregate_type, aggregate_id, payload_json, status, attempt_count, master_synced_at, created_at, updated_at)
+            VALUES ('ev-1','SALE_POSTED','TRANSACTION','tx-1','{}','SYNCED_MASTER',1,'2026-12-17T10:15:00Z','2026-12-17T05:52:00Z','2026-12-17T10:15:00Z')`).run();
+        db.prepare(`INSERT INTO sync_outbox_v2 (event_id, event_type, aggregate_type, aggregate_id, payload_json, status, attempt_count, created_at, updated_at)
+            VALUES ('ev-2','SALE_POSTED','TRANSACTION','tx-2','{}','PENDING',0,'2026-12-17T10:08:00Z','2026-12-17T10:08:00Z')`).run();
+
+        const query = (request: Partial<SyncMonitorPageRequest> = {}) =>
+            decodeSyncMonitorPage(db.prepare(SYNC_MONITOR_PAGE_WITH_OUTBOX_SQL).get(
+                ...syncMonitorPageParams({ page: 1, pageSize: 10, search: '', status: 'ALL', terminal: 'ALL', ...request })
+            ));
+
+        const all = query();
+        assert.equal(all.total, 2);
+        assert.equal(all.synced, 1);
+        assert.equal(all.pending, 1);
+        assert.equal(all.blocked, 0);
+
+        const syncedOnly = query({ status: 'SYNCED' });
+        assert.equal(syncedOnly.total, 1);
+        assert.equal(syncedOnly.collections.transactions[0].id, 'tx-1');
+        assert.equal(syncedOnly.collections.transactions[0].syncStatus, 'SYNCED_MASTER');
+        assert.equal(syncedOnly.collections.transactions[0].outboxStatus, 'SYNCED_MASTER');
+        assert.equal(syncedOnly.collections.transactions[0].syncedAt, '2026-12-17T10:15:00Z');
+
+        const pendingOnly = query({ status: 'PENDING' });
+        assert.equal(pendingOnly.total, 1);
+        assert.equal(pendingOnly.collections.transactions[0].id, 'tx-2');
+    } finally { db.close(); }
+});
+
+test('DurableOutboxRepository propagates syncStatus to documents on markSyncedMaster and reconcileDocumentStatuses', async () => {
+    const db = new Database(':memory:');
+    try {
+        db.exec('CREATE TABLE documents(collection_name TEXT, doc_id TEXT, data TEXT, updatedAt TEXT, PRIMARY KEY(collection_name,doc_id))');
+        db.exec(DURABLE_OUTBOX_SCHEMA_SQL);
+        db.prepare('INSERT INTO documents VALUES(?,?,?,?)').run(
+            'transactions',
+            'tx-10',
+            JSON.stringify({ id: 'tx-10', displayId: 'TCKS001000010', syncStatus: 'PENDING' }),
+            '2026-12-17T10:00:00Z'
+        );
+        db.prepare(`INSERT INTO sync_outbox_v2 (event_id, event_type, aggregate_type, aggregate_id, payload_json, status, attempt_count, created_at, updated_at)
+            VALUES ('ev-10','SALE_POSTED','TRANSACTION','tx-10','{}','SENDING',1,'2026-12-17T10:00:00Z','2026-12-17T10:00:00Z')`).run();
+
+        const adapter: any = {
+            executeSQL: async (sql: string, params: any[] = []) => {
+                const trimmed = sql.trim().toUpperCase();
+                if (trimmed.startsWith('SELECT')) {
+                    return { values: db.prepare(sql).all(...params) };
+                }
+                const info = db.prepare(sql).run(...params);
+                return { changes: { changes: info.changes } };
+            },
+        };
+        const repo = new DurableOutboxRepository(adapter);
+        await repo.markSyncedMaster('ev-10', new Date('2026-12-17T10:01:00Z'));
+
+        const row: any = db.prepare("SELECT data FROM documents WHERE collection_name = 'transactions' AND doc_id = 'tx-10'").get();
+        const parsed = JSON.parse(row.data);
+        assert.equal(parsed.syncStatus, 'SYNCED_MASTER');
+        assert.equal(parsed.syncedAt, '2026-12-17T10:01:00.000Z');
     } finally { db.close(); }
 });

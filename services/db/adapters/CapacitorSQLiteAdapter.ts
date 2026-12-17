@@ -1,4 +1,4 @@
-import { SYNC_MONITOR_PAGE_SQL, syncMonitorPageParams, decodeSyncMonitorPage, type SyncMonitorPageRequest } from '../SyncMonitorPage';
+import { SYNC_MONITOR_PAGE_SQL, SYNC_MONITOR_PAGE_WITH_OUTBOX_SQL, syncMonitorPageParams, decodeSyncMonitorPage, type SyncMonitorPageRequest } from '../SyncMonitorPage';
 import { Capacitor } from '@capacitor/core';
 import type {
     DatabaseAdapter,
@@ -90,8 +90,14 @@ export class CapacitorSQLiteAdapter implements DatabaseAdapter {
     }
 
     async getSyncMonitorPage(request: SyncMonitorPageRequest) {
-        const result = await this.ensureDb().query(SYNC_MONITOR_PAGE_SQL, syncMonitorPageParams(request));
-        return decodeSyncMonitorPage(result.values?.[0]);
+        const params = syncMonitorPageParams(request);
+        try {
+            const result = await this.ensureDb().query(SYNC_MONITOR_PAGE_WITH_OUTBOX_SQL, params);
+            return decodeSyncMonitorPage(result.values?.[0]);
+        } catch {
+            const result = await this.ensureDb().query(SYNC_MONITOR_PAGE_SQL, params);
+            return decodeSyncMonitorPage(result.values?.[0]);
+        }
     }
 
     async getCollection<T>(collectionName: string, _queryParams?: Record<string, string>): Promise<T[] | any> {

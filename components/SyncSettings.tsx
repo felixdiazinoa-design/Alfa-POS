@@ -1,6 +1,7 @@
 import PendingOperationsRecoveryPanel from './PendingOperationsRecoveryPanel';
 import React, { useState, useEffect } from 'react';
-import { RefreshCw, CheckCircle2, AlertCircle, Clock, UploadCloud, DownloadCloud, Database, Server, ArrowRight, ShieldCheck, X, Wifi, WifiOff, Globe, Monitor, Laptop, Search, Filter, RotateCcw, Code, Copy, Check } from 'lucide-react';
+import { RefreshCw, CheckCircle2, AlertCircle, Clock, UploadCloud, DownloadCloud, Database, Server, ArrowRight, ArrowLeft, MoreVertical, Activity, ShieldCheck, X, Wifi, WifiOff, Globe, Monitor, Laptop, Search, RotateCcw, Code, Copy, Check } from 'lucide-react';
+import { durableOutboxRepository } from '../services/sync/DurableOutboxRepository';
 import { syncManager } from '../services/sync/SyncManager';
 import { permissionService } from '../services/sync/PermissionService';
 import { backgroundSyncManager } from '../services/sync/BackgroundSyncManager';
@@ -62,9 +63,13 @@ const SyncSettings: React.FC<SyncSettingsProps> = ({ config, currentUser, roles,
     const [masterUrl, setMasterUrl] = useState('');
     const [isTestingConnection, setIsTestingConnection] = useState(false);
     const [connectedTerminals, setConnectedTerminals] = useState<any[]>([]);
-    const [activeTab, setActiveTab] = useState<'MONITOR' | 'TERMINALS' | 'CONFIG' | 'HELP'>('MONITOR');
+    const [activeTab, setActiveTab] = useState<'MONITOR' | 'CONNECTION' | 'TERMINALS' | 'HELP'>('MONITOR');
     const [searchTerm, setSearchTerm] = useState('');
-    const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'ERROR'>('ALL');
+    const [statusFilter, setStatusFilter] = useState<'ALL' | 'SYNCED' | 'PENDING' | 'ERROR'>('ALL');
+    const [showMoreMenu, setShowMoreMenu] = useState(false);
+    const [isReconciling, setIsReconciling] = useState(false);
+    const [reconcileNotice, setReconcileNotice] = useState<string | null>(null);
+    const [auditStatusCounts, setAuditStatusCounts] = useState({ synced: 0, pending: 0 });
     const [terminalFilter, setTerminalFilter] = useState('ALL');
     const [auditData, setAuditData] = useState<any[]>([]);
     const [auditLoadError, setAuditLoadError] = useState<string | null>(null);
@@ -106,6 +111,8 @@ const SyncSettings: React.FC<SyncSettingsProps> = ({ config, currentUser, roles,
     const latestAuditQuery = React.useRef(auditQueryKey);
     latestAuditQuery.current = auditQueryKey;
     const localBlockedCount = nativePagination ? auditTotals.blocked : auditData.filter((item) => item.status === 'ERROR').length;
+    const localSyncedCount = nativePagination ? auditStatusCounts.synced : auditData.filter((item) => item.status === 'SYNCED').length;
+    const localPendingCount = nativePagination ? auditStatusCounts.pending : auditData.filter((item) => item.status === 'PENDING').length;
     const canViewCatalogConflicts = hasCatalogConflictPermission(currentUser, roles, CATALOG_CONFLICT_PERMISSIONS.view);
     const canRetryCatalogConflicts = canViewCatalogConflicts && hasCatalogConflictPermission(currentUser, roles, CATALOG_CONFLICT_PERMISSIONS.retry);
     const canDiscardCatalogConflicts = canViewCatalogConflicts && hasCatalogConflictPermission(currentUser, roles, CATALOG_CONFLICT_PERMISSIONS.discard);
@@ -204,6 +211,12 @@ const SyncSettings: React.FC<SyncSettingsProps> = ({ config, currentUser, roles,
                 if (auditQueryKey !== latestAuditQuery.current) return;
                 if (page) {
                     setAuditTotals({ total: page.total, blocked: page.blocked });
+                    if (typeof setAuditStatusCounts === 'function') {
+                        setAuditStatusCounts({
+                            synced: Number(page.synced ?? 0),
+                            pending: Number(page.pending ?? 0),
+                        });
+                    }
                     const lastPage = Math.max(1, Math.ceil(page.total / rowsPerPage));
                     if (currentPage > lastPage) { setCurrentPage(lastPage); return; }
                 }
@@ -979,539 +992,518 @@ const SyncSettings: React.FC<SyncSettingsProps> = ({ config, currentUser, roles,
         }
     };
 
+    const handleReconcileTickets = async () => {
+        if (isReconciling) return;
+        setIsReconciling(true);
+        setReconcileNotice(null);
+        setShowMoreMenu(false);
+        try {
+            const updated = await durableOutboxRepository.reconcileDocumentStatuses();
+            await loadAuditData();
+            setReconcileNotice(
+                updated > 0
+                    ? `Se actualizaron ${updated} ticket(s) ya confirmados en Outbox v2.`
+                    : 'Todos los tickets locales ya coinciden con el estado de Outbox v2.'
+            );
+        } catch {
+            setReconcileNotice('No se pudo ejecutar la reconciliación local en este entorno.');
+        } finally {
+            setIsReconciling(false);
+        }
+    };
+
+    const isConnected = Boolean(
+        connectionStatus && ((isMaster && connectionStatus.isOnline) || (connectionStatus.isOnline && connectionStatus.isAuthenticated))
+    );
+    const currencySymbol = config.currencySymbol || 'RD$';
+    const formatDocumentTotal = (item: any): string | null => {
+        const raw = item?.raw;
+        const val = typeof raw?.total === 'number'
+            ? raw.total
+            : typeof raw?.totalSales === 'number'
+                ? raw.totalSales
+                : typeof raw?.amount === 'number'
+                    ? raw.amount
+                    : null;
+        if (val === null || !Number.isFinite(val)) return null;
+        return `${currencySymbol}${val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    };
+
     return (
-        <div className="flex flex-col h-full min-h-0 min-w-0 bg-gray-50 animate-in fade-in slide-in-from-right-10 duration-300 relative">
+        <div className="flex flex-col h-full min-h-0 min-w-0 bg-[#f3f5f9] animate-in fade-in slide-in-from-right-10 duration-300 relative">
             <SyncProgressModal
                 isOpen={showProgressModal}
                 onClose={() => window.location.reload()}
                 modules={syncModules}
             />
 
-            {/* Header */}
-            <div className="bg-white px-4 py-4 sm:px-8 sm:py-6 border-b border-gray-200 flex justify-between items-center shrink-0">
-                <div className="flex-1">
-                    <div className="flex flex-wrap items-center gap-3">
-                        <h1 className="text-lg sm:text-2xl font-black text-gray-800 flex items-center gap-2">
-                            <RefreshCw className={`text-blue-600 ${isSyncing ? 'animate-spin' : ''}`} /> Centro de Sincronización
-                        </h1>
-                        {/* Connection Status Badge */}
-                        {connectionStatus && (
-                            <div className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${(isMaster && connectionStatus.isOnline) || (connectionStatus.isOnline && connectionStatus.isAuthenticated)
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : 'bg-red-100 text-red-700'
+            {/* Compact POS Top Bar */}
+            <div className="bg-white px-4 py-3 sm:px-6 border-b border-gray-200 flex items-center justify-between gap-3 shrink-0 relative z-20">
+                <div className="flex items-center gap-3 min-w-0">
+                    <button
+                        onClick={onClose}
+                        className="w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 flex items-center justify-center shrink-0 transition-colors active:scale-95"
+                        title="Volver"
+                    >
+                        <ArrowLeft size={18} />
+                    </button>
+                    <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <h1 className="text-sm sm:text-base font-black uppercase tracking-wide text-slate-900 flex items-center gap-2 truncate">
+                                <RefreshCw size={17} className={`text-blue-600 shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
+                                Centro de Sincronización
+                            </h1>
+                            {connectionStatus && (
+                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
+                                    isConnected ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'
                                 }`}>
-                                {(isMaster && connectionStatus.isOnline) || (connectionStatus.isOnline && connectionStatus.isAuthenticated) ? (
-                                    <><Wifi size={14} /> {isMaster ? 'Servidor Activo' : 'Conectado'}</>
-                                ) : (
-                                    <><WifiOff size={14} /> Desconectado</>
-                                )}
-                            </div>
-                        )}
+                                    {isConnected ? <Wifi size={12} /> : <WifiOff size={12} />}
+                                    {isConnected ? (isMaster ? 'En línea · Master' : 'En línea') : 'Desconectado'}
+                                </span>
+                            )}
+                        </div>
+                        <p className="text-[11px] font-semibold text-slate-500 truncate mt-0.5">
+                            {isMaster ? 'Terminal Master' : 'Terminal Cliente'} · {lastSyncTime
+                                ? `Última sincronización: ${lastSyncTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                                : `Canal ${syncTarget.kind}`}
+                        </p>
                     </div>
-                    <p className="text-sm text-gray-500">Estado de la red local y replicación de datos.</p>
                 </div>
-                <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full text-gray-400 transition-colors"><X size={24} /></button>
-            </div>
 
-            <div className="flex-1 min-h-0 min-w-0 overflow-y-auto p-3 sm:p-8">
-                <div className="max-w-5xl mx-auto space-y-8">
-                    <PendingOperationsRecoveryPanel />
+                <div className="flex items-center gap-2 shrink-0">
+                    <button
+                        onClick={handleSync}
+                        disabled={isSyncing}
+                        className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-extrabold shadow-sm shadow-blue-200 transition-all active:scale-95 disabled:opacity-60"
+                    >
+                        <RefreshCw size={15} className={isSyncing ? 'animate-spin' : ''} />
+                        <span className="hidden sm:inline">{isSyncing ? 'Sincronizando...' : 'Sincronizar'}</span>
+                    </button>
 
-                    {/* Status Card */}
-                    <div className="bg-white rounded-3xl p-3 sm:p-8 shadow-sm border border-gray-100">
-                        <div className="flex flex-col items-stretch gap-4 mb-8">
-                            <div className="flex items-center gap-4">
-                                <div className={`p-4 rounded-2xl ${isMaster ? 'bg-purple-100 text-purple-600' : 'bg-blue-100 text-blue-600'}`}>
-                                    {isMaster ? <Server size={32} /> : <Database size={32} />}
-                                </div>
-                                <div>
-                                    <h2 className="text-xl font-black text-gray-800">
-                                        {isMaster ? 'Terminal Master (Servidor)' : 'Terminal Esclava (Cliente)'}
-                                    </h2>
-                                    <p className="text-sm text-gray-500">
-                                        {isMaster
-                                            ? 'Esta terminal es la fuente de verdad. Los cambios se envían a las demás cajas.'
-                                            : 'Esta terminal recibe actualizaciones del Master. Los cambios locales pueden sobrescribirse.'}
-                                    </p>
-                                </div>
-                            </div>
-
-                            <button
-                                onClick={handleSync}
-                                disabled={isSyncing}
-                                className={`shrink-0 justify-center px-8 py-4 rounded-2xl font-black text-white shadow-lg flex items-center gap-3 transition-all active:scale-95 ${isMaster
-                                    ? 'bg-purple-600 hover:bg-purple-700 shadow-purple-200'
-                                    : 'bg-blue-600 hover:bg-blue-700 shadow-blue-200'
-                                    }`}
-                            >
-                                {isSyncing ? (
-                                    <>
-                                        <RefreshCw className="animate-spin" /> Procesando...
-                                    </>
-                                ) : (
-                                    <>
-                                        {isMaster ? <UploadCloud /> : <DownloadCloud />}
-                                        {isMaster ? 'Sincronizar Todo' : 'Sincronizar Ahora'}
-                                    </>
-                                )}
-                            </button>
-
-                            <button
-                                onClick={handleForcePull}
-                                disabled={isSyncing}
-                                className={`mt-3 w-full py-2 text-xs font-bold rounded-lg flex items-center justify-center gap-2 border transition-colors ${isMaster
-                                    ? 'text-purple-600 bg-purple-50 hover:bg-purple-100 border-purple-200'
-                                    : 'text-red-600 bg-red-50 hover:bg-red-100 border-red-200'}`}
-                            >
-                                <DownloadCloud size={14} />
-                                {isMaster ? 'Restaurar Respaldo del Servidor' : 'Forzar Descarga Completa (Reset)'}
-                            </button>
-                        </div>
-
-                        {/* Tab Navigation */}
-                        <div className="flex flex-wrap gap-2 p-1 bg-gray-100 rounded-2xl mb-8">
-                            {[
-                                { id: 'MONITOR', label: 'Monitor de Datos', icon: Database },
-                                { id: 'TERMINALS', label: 'Terminales', icon: Monitor, hidden: !isMaster },
-                                { id: 'CONFIG', label: 'Configuración', icon: Globe, hidden: isMaster },
-                                { id: 'HELP', label: 'Ayuda y Soporte', icon: ShieldCheck },
-                            ].filter(t => !t.hidden).map(tab => (
-                                <button
-                                    key={tab.id}
-                                    onClick={() => setActiveTab(tab.id as any)}
-                                    className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === tab.id
-                                        ? 'bg-white text-blue-600 shadow-sm'
-                                        : 'text-gray-500 hover:text-gray-700 hover:bg-white/50'
-                                        }`}
-                                >
-                                    <tab.icon size={18} />
-                                    {tab.label}
-                                </button>
-                            ))}
-                        </div>
-
-                        {activeTab === 'CONFIG' && !isMaster && (
-                            <div className="mt-6 p-6 bg-blue-50 border border-blue-200 rounded-2xl">
-                                <h3 className="font-black text-blue-900 mb-3 flex items-center gap-2">
-                                    <Globe size={18} /> Configuración de Conexión
-                                </h3>
-                                <p className="text-sm text-blue-700 mb-4">
-                                    Ingresa la URL del Master terminal. Asegúrate de usar el puerto <strong>3001</strong> (backend).<br />
-                                    Ejemplo: <code className="bg-blue-100 px-2 py-0.5 rounded">https://192.168.1.100:3001</code>
-                                </p>
-                                <div className="flex gap-3">
-                                    <input
-                                        type="text"
-                                        value={masterUrl}
-                                        onChange={(e) => setMasterUrl(e.target.value)}
-                                        placeholder="https://192.168.1.100:3001"
-                                        className="flex-1 px-4 py-3 rounded-xl border-2 border-blue-200 focus:border-blue-500 focus:outline-none font-mono text-sm"
-                                    />
-                                    <button
-                                        onClick={handleTestConnection}
-                                        disabled={isTestingConnection || !masterUrl}
-                                        className="px-6 py-3 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white rounded-xl font-bold transition-colors flex items-center gap-2"
-                                    >
-                                        {isTestingConnection ? (
-                                            <><RefreshCw className="animate-spin" size={16} /> Probando...</>
-                                        ) : (
-                                            <>Probar Conexión</>
-                                        )}
-                                    </button>
-                                    <button
-                                        onClick={async () => {
-                                            try {
-                                                await syncManager.setMasterUrl(masterUrl);
-                                                alert('✅ Configuración guardada y conexión establecida exitosamente');
-                                                await loadStatus();
-                                            } catch (error) {
-                                                console.error('Error saving config:', error);
-                                                alert('⚠️ Configuración guardada, pero no se pudo conectar con el Master: ' + (error instanceof Error ? error.message : 'Error desconocido'));
-                                                await loadStatus();
-                                            }
-                                        }}
-                                        disabled={!masterUrl}
-                                        className="px-6 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 text-white rounded-xl font-bold transition-colors flex items-center gap-2"
-                                    >
-                                        <CheckCircle2 size={16} /> Guardar
-                                    </button>
-
-                                </div>
-                                {connectionStatus?.masterUrl && (
-                                    <p className="text-xs text-blue-600 mt-2">
-                                        ✓ Configurado: {connectionStatus.masterUrl}
-                                    </p>
-                                )}
-
-                                <div className="mt-10 pt-6 border-t border-blue-100">
-                                    <button
-                                        onClick={async () => {
-                                            if (await clicConfirm('⚠️ SOPORTE: ¿Deseas resetear la identidad física de este dispositivo?\n\nAl hacerlo:\n- Se generará un nuevo device_id DEV-*.\n- Alfa-Admin deberá reautorizar este equipo.\n- Se borrará la IP de la Maestra guardada.\n- Se reseteará la configuración local.\n\nNo uses esta opción para limpiar solo la BD local.')) {
-                                                try {
-                                                    // 1. Explicit support-only identity reset
-                                                    await resetDeviceIdentityBySupport();
-                                                    localStorage.removeItem('pos_master_ip');
-                                                    localStorage.removeItem('CLIC_POS_MASTER_URL');
-                                                    localStorage.removeItem('pos_sync_status');
-
-                                                    // 2. Wipe Local DB Config to avoid stale Slave/Master role mismatch
-                                                    await db.deleteDocument('config', 'config' as any); // Delete whole config document
-
-                                                    console.log("🧺 Terminal identity reset by support & local config wiped.");
-                                                    window.location.reload();
-                                                } catch (err) {
-                                                    console.error("Error during reset:", err);
-                                                    alert("Error al resetear. Se recomienda limpiar el caché del navegador manualmente.");
-                                                }
-                                            }
-                                        }}
-                                        className="w-full py-3 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl font-bold text-sm transition-colors flex items-center justify-center gap-2 border border-red-100"
-                                    >
-                                        <Monitor size={18} />
-                                        Resetear identidad del dispositivo (Soporte)
-                                    </button>
-                                </div>
-                            </div>
-                        )}
-
-                        {activeTab === 'MONITOR' && (
-                            <div className="space-y-6 animate-in slide-in-from-bottom-4 duration-300">
-                                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5 shadow-sm">
-                                    <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                                        <div>
-                                            <h3 className="text-sm font-black uppercase tracking-widest text-slate-700">
-                                                Estado de sincronización
-                                            </h3>
-                                            <p className="mt-1 text-sm font-semibold text-slate-500">
-                                                El canal decide si el POS envia a cloud staging, ERP activo o Master local.
-                                            </p>
-                                        </div>
-                                        <button
-                                            onClick={handleSendCloudSnapshot}
-                                            disabled={isSendingSnapshot || syncTarget.kind !== 'POS_CLOUD_STAGING'}
-                                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-xs font-black uppercase tracking-widest text-white shadow-sm transition-all hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
-                                        >
-                                            <UploadCloud size={16} className={isSendingSnapshot ? 'animate-pulse' : ''} />
-                                            Enviar snapshot maestros
-                                        </button>
-                                    </div>
-
-                                    <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4">
-                                        {[
-                                            ['Producto contratado', syncProfile.contractedProduct],
-                                            ['Runtime POS', syncProfile.posRuntime],
-                                            ['Canal cloud', syncTarget.kind],
-                                            ['Fuente maestros', syncTarget.dataMaster],
-                                            ['Cliente ve ERP', syncTarget.customerErpAccess ? 'SI' : 'NO'],
-                                            ['Cloud staging', syncProfile.cloudStagingReady || syncTarget.kind === 'POS_CLOUD_STAGING' ? 'LISTO' : 'NO'],
-                                            ['ERP ventas', syncProfile.erpReadyForSales ? 'LISTO' : 'NO'],
-                                            ['Ultimo snapshot', localStorage.getItem('clic_pos_cloud_staging_last_snapshot_at') || 'N/D'],
-                                        ].map(([label, value]) => (
-                                            <div key={label} className="rounded-xl border border-slate-200 bg-white p-3">
-                                                <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</div>
-                                                <div className="mt-1 break-words text-sm font-black text-slate-800">{value}</div>
-                                            </div>
-                                        ))}
-                                    </div>
-
-                                    <div className="mt-4 grid grid-cols-4 gap-2 md:grid-cols-8">
-                                        {Object.entries(diagnosticCounts).map(([collection, count]) => (
-                                            <div key={collection} className="rounded-lg bg-white px-3 py-2 text-center ring-1 ring-slate-100">
-                                                <div className="text-[9px] font-black uppercase tracking-widest text-slate-400">{collection}</div>
-                                                <div className="text-lg font-black text-slate-900">{count}</div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-
-                                <div className="rounded-2xl border border-blue-200 bg-white p-5 shadow-sm">
-                                    <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                                        <div>
-                                            <h3 className="text-sm font-black uppercase tracking-widest text-slate-700">
-                                                Configuración recibida del ERP
-                                            </h3>
-                                            <p className="mt-1 text-sm font-semibold text-slate-500">
-                                                Estado local confirmado después del último CONFIG_PUSH_V2.
-                                            </p>
-                                        </div>
-                                        <button
-                                            onClick={handleRetryConfigPush}
-                                            disabled={isRetryingConfigPush}
-                                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-xs font-black uppercase tracking-widest text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-                                        >
-                                            <RotateCcw size={15} className={isRetryingConfigPush ? 'animate-spin' : ''} />
-                                            Reintentar sincronización de configuración
-                                        </button>
-                                    </div>
-                                    <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                                        {[
-                                            ['Moneda base', configPushDiagnostics?.baseCurrency || 'N/D'],
-                                            ['Monedas habilitadas', configPushDiagnostics?.enabledCurrencies.join(', ') || 'N/D'],
-                                            ['Versión terminal_config', configPushDiagnostics?.configVersion || 'N/D'],
-                                            ['Última aplicación', configPushDiagnostics?.appliedAt
-                                                ? new Date(configPushDiagnostics.appliedAt).toLocaleString()
-                                                : 'N/D'],
-                                        ].map(([label, value]) => (
-                                            <div key={label} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                                                <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</div>
-                                                <div className="mt-1 break-words text-sm font-black text-slate-800">{value}</div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                    <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                                        <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                                            Último hash CONFIG_PUSH_V2
-                                        </div>
-                                        <div className="mt-1 break-all font-mono text-xs font-bold text-slate-700">
-                                            {configPushDiagnostics?.versionHash || 'N/D'}
-                                        </div>
-                                    </div>
-                                    {configPushRetryResult && (
-                                        <div className={`mt-3 rounded-xl border px-4 py-3 text-sm font-bold ${
-                                            configPushRetryResult.type === 'success'
-                                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                                                : 'border-red-200 bg-red-50 text-red-800'
-                                        }`}>
-                                            {configPushRetryResult.message}
-                                        </div>
-                                    )}
-                                </div>
-
-                                {isMaster && erpForwardStatus && (
-                                    <div className={`rounded-2xl border p-4 shadow-sm ${erpForwardStatus.pending > 0 || localBlockedCount > 0 ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}`}>
-                                        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                                            <div>
-                                                <h3 className={`text-sm font-black uppercase tracking-widest ${erpForwardStatus.pending > 0 || localBlockedCount > 0 ? 'text-amber-800' : 'text-emerald-800'}`}>
-                                                    Cola de envío ERP
-                                                </h3>
-                                                <p className={`mt-1 text-sm font-bold ${erpForwardStatus.pending > 0 || localBlockedCount > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
-                                                    {localBlockedCount > 0
-                                                        ? `${localBlockedCount} documento(s) bloqueado(s); requieren revisión o reintento manual`
-                                                        : erpForwardStatus.pending > 0
-                                                        ? `${erpForwardStatus.pending} documento(s) esperando envío al ERP`
-                                                        : 'Sin documentos pendientes hacia ERP'}
-                                                </p>
-                                                {erpForwardStatus.lastError && (
-                                                    <p className="mt-2 max-w-3xl truncate text-xs font-mono text-red-700" title={erpForwardStatus.lastError}>
-                                                        Último error: {erpForwardStatus.lastError}
-                                                    </p>
-                                                )}
-                                            </div>
-                                            <button
-                                                onClick={handleRetryErpForward}
-                                                disabled={isRetryingErpForward}
-                                                className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-xs font-black uppercase tracking-widest text-white shadow-sm transition-all hover:bg-slate-800 disabled:opacity-50"
-                                            >
-                                                <RotateCcw size={14} className={isRetryingErpForward ? 'animate-spin' : ''} />
-                                                Reintentar ERP
-                                            </button>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {localBlockedCount > 0 && (
+                    <div className="relative">
+                        <button
+                            onClick={() => setShowMoreMenu((prev) => !prev)}
+                            className="w-10 h-10 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-600 flex items-center justify-center transition-colors"
+                            title="Acciones avanzadas"
+                        >
+                            <MoreVertical size={18} />
+                        </button>
+                        {showMoreMenu && (
+                            <>
+                                <div className="fixed inset-0 z-20" onClick={() => setShowMoreMenu(false)} />
+                                <div className="absolute right-0 top-12 z-30 w-64 rounded-2xl border border-gray-200 bg-white p-1.5 shadow-xl">
                                     <button
                                         onClick={() => {
-                                            setSearchTerm('');
-                                            setTerminalFilter('ALL');
-                                            setStatusFilter('ERROR');
-                                            setCurrentPage(1);
-                                            document.querySelector('.audit-table-container')?.scrollTo({ top: 0 });
+                                            setShowMoreMenu(false);
+                                            void handleRetryConfigPush();
                                         }}
-                                        className="w-full rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-left text-sm font-bold text-red-700 hover:bg-red-100"
+                                        disabled={isRetryingConfigPush}
+                                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                                     >
-                                        Ver {localBlockedCount} documento(s) con error o bloqueo
+                                        <RotateCcw size={14} className={isRetryingConfigPush ? 'animate-spin text-blue-600' : 'text-blue-600'} />
+                                        Actualizar config (CONFIG_PUSH_V2)
                                     </button>
-                                )}
-
-                                {/* Filter Bar */}
-                                <div className="flex flex-wrap items-center gap-4 bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
-                                    <div className="flex-1 min-w-[200px] relative">
-                                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-                                        <input
-                                            type="text"
-                                            placeholder="Buscar por ID o NCF..."
-                                            value={searchTerm}
-                                            onChange={(e) => setSearchTerm(e.target.value)}
-                                            className="w-full pl-10 pr-4 py-2 bg-gray-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 transition-all font-medium"
-                                        />
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <Filter size={16} className="text-gray-400" />
-                                        <select
-                                            value={statusFilter}
-                                            onChange={(e) => setStatusFilter(e.target.value as any)}
-                                            className="bg-gray-50 border-none rounded-xl text-sm py-2 px-4 focus:ring-2 focus:ring-blue-500 font-bold text-gray-600"
-                                        >
-                                            <option value="ALL">Todos los Estados</option>
-                                            <option value="PENDING">Pendientes ☁️</option>
-                                            <option value="ERROR">Errores ❌</option>
-                                        </select>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <Monitor size={16} className="text-gray-400" />
-                                        <select
-                                            value={terminalFilter}
-                                            onChange={(e) => setTerminalFilter(e.target.value)}
-                                            className="bg-gray-50 border-none rounded-xl text-sm py-2 px-4 focus:ring-2 focus:ring-blue-500 font-bold text-gray-600"
-                                        >
-                                            <option value="ALL">Todas las Terminales</option>
-                                            {connectedTerminals.map(t => (
-                                                <option key={t.terminalId} value={t.terminalId}>{t.terminalId}</option>
-                                            ))}
-                                        </select>
-                                    </div>
                                     <button
-                                        onClick={handleRefreshAudit}
-                                        className="p-2 hover:bg-gray-100 rounded-xl text-blue-600 transition-all"
-                                        title="Refrescar lista"
+                                        onClick={() => void handleReconcileTickets()}
+                                        disabled={isReconciling}
+                                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                                     >
-                                        <RotateCcw size={20} className={isRefreshingAudit ? 'animate-spin' : ''} />
+                                        <CheckCircle2 size={14} className="text-emerald-600" />
+                                        {isReconciling ? 'Reconciliando...' : 'Reconciliar estados locales'}
+                                    </button>
+                                    <div className="my-1 border-t border-gray-100" />
+                                    <button
+                                        onClick={() => {
+                                            setShowMoreMenu(false);
+                                            void handleForcePull();
+                                        }}
+                                        disabled={isSyncing}
+                                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-bold text-red-600 hover:bg-red-50 disabled:opacity-50"
+                                    >
+                                        <DownloadCloud size={14} />
+                                        {isMaster ? 'Restaurar respaldo del servidor' : 'Forzar descarga completa (Reset)'}
                                     </button>
                                 </div>
+                            </>
+                        )}
+                    </div>
+                </div>
+            </div>
 
-                                {auditLoadError && (
-                                    <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700">
-                                        {auditLoadError}
-                                    </p>
+            <div className="flex-1 min-h-0 min-w-0 overflow-y-auto p-3 sm:p-5">
+                <div className="max-w-6xl mx-auto space-y-4">
+                    <PendingOperationsRecoveryPanel />
+
+                    {reconcileNotice && (
+                        <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800">
+                            <span>{reconcileNotice}</span>
+                            <button onClick={() => setReconcileNotice(null)} className="text-emerald-600 hover:text-emerald-800">
+                                <X size={14} />
+                            </button>
+                        </div>
+                    )}
+
+                    {/* 4 Clickable POS Touch KPIs */}
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                        <button
+                            onClick={() => {
+                                setActiveTab('MONITOR');
+                                setStatusFilter('SYNCED');
+                                setCurrentPage(1);
+                            }}
+                            className={`bg-white rounded-2xl p-3.5 border-2 text-left flex items-center gap-3 shadow-sm transition-all active:scale-[0.98] ${
+                                activeTab === 'MONITOR' && statusFilter === 'SYNCED'
+                                    ? 'border-emerald-500 bg-emerald-50/30'
+                                    : 'border-transparent hover:border-gray-200'
+                            }`}
+                        >
+                            <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+                                <CheckCircle2 size={20} />
+                            </div>
+                            <div className="min-w-0">
+                                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Sincronizados</div>
+                                <div className="text-xl font-black text-slate-900 leading-tight">{localSyncedCount}</div>
+                                <div className="text-[10px] font-semibold text-slate-400 truncate">Confirmados</div>
+                            </div>
+                        </button>
+
+                        <button
+                            onClick={() => {
+                                setActiveTab('MONITOR');
+                                setStatusFilter('PENDING');
+                                setCurrentPage(1);
+                            }}
+                            className={`bg-white rounded-2xl p-3.5 border-2 text-left flex items-center gap-3 shadow-sm transition-all active:scale-[0.98] ${
+                                activeTab === 'MONITOR' && statusFilter === 'PENDING'
+                                    ? 'border-amber-500 bg-amber-50/30'
+                                    : 'border-transparent hover:border-gray-200'
+                            }`}
+                        >
+                            <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                                <Clock size={20} />
+                            </div>
+                            <div className="min-w-0">
+                                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">En cola</div>
+                                <div className="text-xl font-black text-slate-900 leading-tight">{localPendingCount}</div>
+                                <div className="text-[10px] font-semibold text-slate-400 truncate">Por enviar</div>
+                            </div>
+                        </button>
+
+                        <button
+                            onClick={() => {
+                                setActiveTab('MONITOR');
+                                setStatusFilter('ERROR');
+                                setCurrentPage(1);
+                            }}
+                            className={`bg-white rounded-2xl p-3.5 border-2 text-left flex items-center gap-3 shadow-sm transition-all active:scale-[0.98] ${
+                                activeTab === 'MONITOR' && statusFilter === 'ERROR'
+                                    ? 'border-red-500 bg-red-50/30'
+                                    : 'border-transparent hover:border-gray-200'
+                            }`}
+                        >
+                            <div className="w-10 h-10 rounded-xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                                <AlertCircle size={20} />
+                            </div>
+                            <div className="min-w-0">
+                                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Con error</div>
+                                <div className="text-xl font-black text-slate-900 leading-tight">{localBlockedCount}</div>
+                                <div className="text-[10px] font-semibold text-slate-400 truncate">Requieren atención</div>
+                            </div>
+                        </button>
+
+                        <button
+                            onClick={() => setActiveTab('CONNECTION')}
+                            className={`bg-white rounded-2xl p-3.5 border-2 text-left flex items-center gap-3 shadow-sm transition-all active:scale-[0.98] ${
+                                activeTab === 'CONNECTION'
+                                    ? 'border-purple-500 bg-purple-50/30'
+                                    : 'border-transparent hover:border-gray-200'
+                            }`}
+                        >
+                            <div className="w-10 h-10 rounded-xl bg-purple-100 text-purple-600 flex items-center justify-center shrink-0">
+                                <Activity size={20} />
+                            </div>
+                            <div className="min-w-0">
+                                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Motor Sync</div>
+                                <div className="text-sm font-black text-slate-900 leading-tight truncate">
+                                    {syncTarget.canPushOperations ? 'Outbox Activo' : 'Solo lectura'}
+                                </div>
+                                <div className="text-[10px] font-semibold text-slate-400 truncate">{syncTarget.kind}</div>
+                            </div>
+                        </button>
+                    </div>
+
+                    {/* Segmented POS Tabs */}
+                    <div className="flex flex-wrap gap-1.5 p-1 bg-slate-200/75 rounded-2xl">
+                        {[
+                            { id: 'MONITOR', label: 'Documentos y Cola', icon: Database },
+                            { id: 'CONNECTION', label: 'Estado y Conexión', icon: Globe },
+                            { id: 'TERMINALS', label: 'Cajas', icon: Monitor, hidden: !isMaster },
+                            { id: 'HELP', label: 'Ayuda', icon: ShieldCheck },
+                        ].filter(t => !t.hidden).map(tab => (
+                            <button
+                                key={tab.id}
+                                onClick={() => setActiveTab(tab.id as any)}
+                                className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl font-extrabold text-xs sm:text-sm transition-all ${
+                                    activeTab === tab.id
+                                        ? 'bg-white text-blue-600 shadow-sm'
+                                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                                }`}
+                            >
+                                <tab.icon size={16} />
+                                {tab.label}
+                            </button>
+                        ))}
+                    </div>
+
+                    {/* TAB 1: DOCUMENTOS Y COLA */}
+                    {activeTab === 'MONITOR' && (
+                        <div className="space-y-3 animate-in slide-in-from-bottom-2 duration-200">
+                            {isMaster && erpForwardStatus && (erpForwardStatus.pending > 0 || localBlockedCount > 0 || erpForwardStatus.lastError) && (
+                                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                    <div className="min-w-0">
+                                        <div className="text-xs font-black uppercase tracking-wider text-amber-800">
+                                            Cola de envío ERP · {localBlockedCount > 0 ? `${localBlockedCount} bloqueado(s)` : `${erpForwardStatus.pending} pendiente(s)`}
+                                        </div>
+                                        {erpForwardStatus.lastError && (
+                                            <p className="mt-1 truncate text-xs font-mono text-red-700" title={erpForwardStatus.lastError}>
+                                                Último error: {erpForwardStatus.lastError}
+                                            </p>
+                                        )}
+                                    </div>
+                                    <button
+                                        onClick={handleRetryErpForward}
+                                        disabled={isRetryingErpForward}
+                                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-black text-white hover:bg-slate-800 disabled:opacity-50 shrink-0"
+                                    >
+                                        <RotateCcw size={13} className={isRetryingErpForward ? 'animate-spin' : ''} />
+                                        Reintentar envío
+                                    </button>
+                                </div>
+                            )}
+
+                            {/* Filter Strip */}
+                            <div className="flex flex-wrap items-center gap-2.5 bg-white p-3 rounded-2xl border border-gray-200/80 shadow-sm">
+                                <div className="flex-1 min-w-[200px] relative">
+                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+                                    <input
+                                        type="text"
+                                        placeholder="Buscar ticket (TCKS...), NCF..."
+                                        value={searchTerm}
+                                        onChange={(e) => setSearchTerm(e.target.value)}
+                                        className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:border-blue-500 focus:outline-none font-semibold"
+                                    />
+                                </div>
+
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                    {([
+                                        { id: 'ALL', label: 'Todos' },
+                                        { id: 'SYNCED', label: 'Sincronizados' },
+                                        { id: 'PENDING', label: 'En cola' },
+                                        { id: 'ERROR', label: 'Errores' },
+                                    ] as const).map((chip) => (
+                                        <button
+                                            key={chip.id}
+                                            onClick={() => setStatusFilter(chip.id)}
+                                            className={`px-3 py-1.5 rounded-full text-xs font-extrabold transition-all ${
+                                                statusFilter === chip.id
+                                                    ? 'bg-slate-900 text-white shadow-sm'
+                                                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                            }`}
+                                        >
+                                            {chip.label}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                {connectedTerminals.length > 1 && (
+                                    <select
+                                        value={terminalFilter}
+                                        onChange={(e) => setTerminalFilter(e.target.value)}
+                                        className="bg-slate-50 border border-slate-200 rounded-xl text-xs py-2 px-3 font-bold text-slate-700"
+                                    >
+                                        <option value="ALL">Todas las cajas</option>
+                                        {connectedTerminals.map(t => (
+                                            <option key={t.terminalId} value={t.terminalId}>{t.terminalId}</option>
+                                        ))}
+                                    </select>
                                 )}
 
-                                {/* Audit Table */}
-                                <div className="audit-table-container overflow-auto rounded-2xl border border-gray-100 bg-white shadow-sm max-h-[600px]">
-                                    <table className="w-full border-collapse">
-                                        <thead className="bg-gray-50 border-b border-gray-100">
-                                            <tr>
-                                                <th className="text-left py-4 px-6 text-xs font-bold text-gray-400 uppercase">Documento</th>
-                                                <th className="text-center py-4 px-6 text-xs font-bold text-gray-400 uppercase">Terminal</th>
-                                                <th className="text-center py-4 px-6 text-xs font-bold text-gray-400 uppercase">Tipo</th>
-                                                <th className="text-center py-4 px-6 text-xs font-bold text-gray-400 uppercase">Fecha Local</th>
-                                                <th className="text-center py-4 px-6 text-xs font-bold text-gray-400 uppercase">Estado Nube</th>
-                                                <th className="sticky right-0 z-10 bg-gray-50 text-right py-4 px-3 text-xs font-bold text-gray-400 uppercase">Acciones</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-gray-50">
-                                            {paginatedData.map((item, idx) => {
-                                                const rowKey = item.key || item.raw.id || `${item.collection}-${idx}`;
-                                                const isRetryingThisDocument = retryingDocumentKey === rowKey;
-                                                const rowRetryFeedback = retryFeedback?.key === rowKey ? retryFeedback : null;
-                                                const isCatalogDocument = item.collection === 'catalogEdits';
-                                                const isCatalogConflict = isCatalogDocument
-                                                    && ['CONFLICT', 'REJECTED'].includes(String(item.raw?.status || '').toUpperCase())
-                                                    && !item.raw?.resolution;
-                                                const isDiscardableCatalogFailure = isCatalogDocument
-                                                    && String(item.raw?.status || '').toUpperCase() === 'PENDING'
-                                                    && Boolean(item.error);
+                                <button
+                                    onClick={handleRefreshAudit}
+                                    className="p-2 bg-slate-100 hover:bg-slate-200 rounded-xl text-blue-600 transition-colors"
+                                    title="Refrescar lista"
+                                >
+                                    <RotateCcw size={17} className={isRefreshingAudit ? 'animate-spin' : ''} />
+                                </button>
+                            </div>
 
-                                                return (
-                                                <tr key={rowKey} className="hover:bg-gray-50/50 transition-colors">
-                                                    <td className="py-4 px-6">
-                                                        <div className="font-bold text-gray-700 font-mono text-sm">{item.id}</div>
-                                                        <div className="mt-0.5 text-[9px] font-black uppercase tracking-wider text-slate-400">
-                                                            {item.collection}
+                            {auditLoadError && (
+                                <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm font-bold text-red-700">
+                                    {auditLoadError}
+                                </p>
+                            )}
+
+                            {/* POS Documents Table */}
+                            <div className="audit-table-container overflow-auto rounded-2xl border border-gray-200/80 bg-white shadow-sm max-h-[540px]">
+                                <table className="w-full border-collapse">
+                                    <thead className="bg-slate-50 border-b border-gray-200 sticky top-0 z-10">
+                                        <tr>
+                                            <th className="text-left py-3 px-4 text-[10px] font-black text-slate-400 uppercase tracking-wider">Estado</th>
+                                            <th className="text-left py-3 px-4 text-[10px] font-black text-slate-400 uppercase tracking-wider">Folio / Comprobante</th>
+                                            <th className="text-center py-3 px-3 text-[10px] font-black text-slate-400 uppercase tracking-wider">Tipo</th>
+                                            <th className="text-center py-3 px-3 text-[10px] font-black text-slate-400 uppercase tracking-wider hidden md:table-cell">Caja</th>
+                                            <th className="text-center py-3 px-3 text-[10px] font-black text-slate-400 uppercase tracking-wider">Fecha / Hora</th>
+                                            <th className="text-right py-3 px-3 text-[10px] font-black text-slate-400 uppercase tracking-wider hidden sm:table-cell">Total</th>
+                                            <th className="sticky right-0 z-10 bg-slate-50 text-right py-3 px-4 text-[10px] font-black text-slate-400 uppercase tracking-wider">Acciones</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {paginatedData.map((item, idx) => {
+                                            const rowKey = item.key || item.raw.id || `${item.collection}-${idx}`;
+                                            const isRetryingThisDocument = retryingDocumentKey === rowKey;
+                                            const rowRetryFeedback = retryFeedback?.key === rowKey ? retryFeedback : null;
+                                            const isCatalogDocument = item.collection === 'catalogEdits';
+                                            const isCatalogConflict = isCatalogDocument
+                                                && ['CONFLICT', 'REJECTED'].includes(String(item.raw?.status || '').toUpperCase())
+                                                && !item.raw?.resolution;
+                                            const isDiscardableCatalogFailure = isCatalogDocument
+                                                && String(item.raw?.status || '').toUpperCase() === 'PENDING'
+                                                && Boolean(item.error);
+                                            const formattedTotal = formatDocumentTotal(item);
+                                            const syncedAtLabel = item.raw?.syncedAt
+                                                ? new Date(item.raw.syncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                                                : null;
+                                            const hasEcfOk = Boolean(
+                                                item.raw?.fiscalStatus === 'ACCEPTED' ||
+                                                item.raw?.ecfStatus === 'ACCEPTED' ||
+                                                (item.raw?.ncf && String(item.raw.ncf).startsWith('E'))
+                                            );
+
+                                            return (
+                                                <tr key={rowKey} className="hover:bg-slate-50/70 transition-colors">
+                                                    <td className="py-3 px-4 whitespace-nowrap">
+                                                        {item.status === 'SYNCED' ? (
+                                                            <div>
+                                                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase">
+                                                                    <CheckCircle2 size={12} /> Sincronizado
+                                                                </span>
+                                                                {syncedAtLabel && (
+                                                                    <div className="text-[10px] text-slate-400 font-semibold mt-0.5 pl-1">
+                                                                        {syncedAtLabel}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        ) : item.status === 'ERROR' ? (
+                                                            <span
+                                                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-red-100 text-red-700 text-[10px] font-black uppercase cursor-help"
+                                                                title={item.error || 'Error desconocido'}
+                                                            >
+                                                                <AlertCircle size={12} /> Error
+                                                            </span>
+                                                        ) : (
+                                                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black uppercase">
+                                                                <Clock size={12} /> En cola
+                                                            </span>
+                                                        )}
+                                                    </td>
+                                                    <td className="py-3 px-4">
+                                                        <div className="font-black text-slate-800 font-mono text-xs sm:text-sm">{item.id}</div>
+                                                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                                            {item.raw?.ncf && (
+                                                                <span className="text-[10px] font-mono font-bold text-slate-500">{item.raw.ncf}</span>
+                                                            )}
+                                                            {hasEcfOk && (
+                                                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[9px] font-black">
+                                                                    ✓ e-CF
+                                                                </span>
+                                                            )}
+                                                            <span className="text-[9px] font-bold uppercase text-slate-400">{item.collection}</span>
                                                         </div>
                                                         {item.movementCount > 1 && (
                                                             <div className="text-[10px] text-slate-400 font-bold mt-0.5">
                                                                 {item.movementCount} movimientos agrupados
                                                             </div>
                                                         )}
-                                                        {item.raw?.ncf && (
-                                                            <div className="text-[10px] text-blue-600 font-bold mt-0.5">{item.raw.ncf}</div>
-                                                        )}
                                                         {item.error && (
-                                                            <div className="mt-1 max-w-[360px] break-words text-[10px] font-semibold text-red-600">
+                                                            <div className="mt-1 max-w-[320px] break-words text-[11px] font-semibold text-red-600">
                                                                 {item.error}
                                                             </div>
                                                         )}
                                                     </td>
-                                                    <td className="py-4 px-6 text-center">
-                                                        <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-gray-100 text-gray-600 font-bold text-xs">
-                                                            <Monitor size={12} /> {item.terminalLabel || item.terminalId}
-                                                        </div>
-                                                    </td>
-                                                    <td className="py-4 px-6 text-center">
-                                                        <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${item.type === 'VENTA' ? 'bg-emerald-100 text-emerald-700' :
-                                                            item.type === 'RESERVA' ? 'bg-amber-100 text-amber-700' :
-                                                                item.type === 'INVENTARIO' ? 'bg-blue-100 text-blue-700' :
-                                                                    'bg-purple-100 text-purple-700'
-                                                            }`}>
+                                                    <td className="py-3 px-3 text-center whitespace-nowrap">
+                                                        <span className={`text-[10px] font-black px-2 py-0.5 rounded-lg ${
+                                                            item.type === 'VENTA' ? 'bg-emerald-50 text-emerald-700' :
+                                                            item.type === 'RESERVA' ? 'bg-amber-50 text-amber-700' :
+                                                            item.type === 'INVENTARIO' ? 'bg-blue-50 text-blue-700' :
+                                                            'bg-purple-50 text-purple-700'
+                                                        }`}>
                                                             {item.type}
                                                         </span>
                                                     </td>
-                                                    <td className="py-4 px-6 text-center">
-                                                        <div className="text-xs text-gray-600 font-medium">
+                                                    <td className="py-3 px-3 text-center hidden md:table-cell whitespace-nowrap">
+                                                        <span className="text-xs font-bold text-slate-600">
+                                                            {item.terminalLabel || item.terminalId}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-3 px-3 text-center whitespace-nowrap">
+                                                        <div className="text-xs font-bold text-slate-700">
+                                                            {new Date(item.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                        </div>
+                                                        <div className="text-[10px] text-slate-400 font-medium">
                                                             {new Date(item.date).toLocaleDateString()}
                                                         </div>
-                                                        <div className="text-[10px] text-gray-400">
-                                                            {new Date(item.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                                                        </div>
                                                     </td>
-                                                    <td className="py-4 px-6 text-center">
-                                                        <div className="flex items-center justify-center gap-2">
-                                                            {item.status === 'SYNCED' ? (
-                                                                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black uppercase">
-                                                                    <CheckCircle2 size={12} /> Sincronizado
-                                                                </span>
-                                                            ) : item.status === 'ERROR' ? (
-                                                                <span
-                                                                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-red-100 text-red-700 text-[10px] font-black uppercase cursor-help"
-                                                                    title={item.error || 'Error desconocido'}
-                                                                >
-                                                                    <AlertCircle size={12} /> Error
-                                                                </span>
-                                                            ) : (
-                                                                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-gray-100 text-gray-500 text-[10px] font-black uppercase">
-                                                                    <Clock size={12} /> Pendiente
-                                                                </span>
-                                                            )}
-                                                        </div>
+                                                    <td className="py-3 px-3 text-right hidden sm:table-cell whitespace-nowrap">
+                                                        <span className="text-xs font-black text-slate-800 tabular-nums">
+                                                            {formattedTotal || '—'}
+                                                        </span>
                                                     </td>
-                                                    <td className="sticky right-0 bg-white py-4 px-3 text-right border-l border-gray-100">
-                                                        <div className="flex flex-col sm:flex-row items-stretch justify-end gap-2">
+                                                    <td className="sticky right-0 bg-white py-3 px-4 text-right border-l border-slate-100">
+                                                        <div className="flex flex-wrap items-center justify-end gap-1.5">
                                                             <button
                                                                 onClick={() => setSelectedJson(item.raw)}
-                                                                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-700 bg-blue-600 px-3 py-2 text-[10px] font-black uppercase tracking-wider text-white shadow-sm transition-all hover:bg-blue-700"
-                                                                title="Ver JSON"
+                                                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-extrabold text-slate-700 hover:bg-slate-50"
+                                                                title="Ver detalle técnico y JSON"
                                                             >
-                                                                <Code size={14} /> JSON
+                                                                <Code size={13} /> Detalle
                                                             </button>
                                                             {item.status !== 'SYNCED' && (!isCatalogDocument || (!isCatalogConflict && canRetryCatalogConflicts)) && (
                                                                 <button
                                                                     onClick={() => handleRetryDocument(item)}
                                                                     disabled={retryingDocumentKey !== null}
-                                                                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[10px] font-black uppercase tracking-wider shadow-sm transition-all ${
+                                                                    className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-extrabold text-white shadow-sm transition-all ${
                                                                         isRetryingThisDocument
-                                                                            ? 'border-slate-300 bg-slate-200 text-slate-500'
+                                                                            ? 'bg-slate-400'
                                                                             : item.status === 'ERROR'
-                                                                            ? 'border-red-700 bg-red-600 text-white hover:bg-red-700'
-                                                                            : 'border-amber-600 bg-amber-500 text-white hover:bg-amber-600'
+                                                                                ? 'bg-red-600 hover:bg-red-700'
+                                                                                : 'bg-amber-500 hover:bg-amber-600'
                                                                     }`}
-                                                                    title="Reintentar envío"
                                                                 >
-                                                                    <RotateCcw size={14} className={isRetryingThisDocument ? 'animate-spin' : ''} />
-                                                                    {isRetryingThisDocument ? 'Enviando...' : 'Reenviar'}
+                                                                    <RotateCcw size={12} className={isRetryingThisDocument ? 'animate-spin' : ''} />
+                                                                    {isRetryingThisDocument ? '...' : item.status === 'ERROR' ? 'Reintentar' : 'Enviar'}
                                                                 </button>
                                                             )}
                                                             {isCatalogConflict && canRetryCatalogConflicts && (
                                                                 <button onClick={() => void handleCatalogConflictAction(item, 'RETRY')} disabled={retryingDocumentKey !== null}
-                                                                    className="inline-flex items-center justify-center rounded-lg border border-amber-600 bg-amber-500 px-3 py-2 text-[10px] font-black uppercase tracking-wider text-white hover:bg-amber-600 disabled:opacity-50">
+                                                                    className="rounded-xl bg-amber-500 px-2.5 py-1.5 text-[10px] font-black text-white hover:bg-amber-600 disabled:opacity-50">
                                                                     Reintentar
                                                                 </button>
                                                             )}
                                                             {(isCatalogConflict || isDiscardableCatalogFailure) && canDiscardCatalogConflicts && (
                                                                 <button onClick={() => void handleCatalogConflictAction(item, 'DISCARD')} disabled={retryingDocumentKey !== null}
-                                                                    className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-[10px] font-black uppercase tracking-wider text-slate-700 hover:bg-slate-100 disabled:opacity-50">
+                                                                    className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-[10px] font-black text-slate-700 hover:bg-slate-100 disabled:opacity-50">
                                                                     Descartar
                                                                 </button>
                                                             )}
                                                             {isCatalogConflict && canAcceptErpCatalogConflicts && (
                                                                 <button onClick={() => void handleCatalogConflictAction(item, 'ACCEPT_ERP')} disabled={retryingDocumentKey !== null}
-                                                                    className="inline-flex items-center justify-center rounded-lg border border-blue-700 bg-blue-600 px-3 py-2 text-[10px] font-black uppercase tracking-wider text-white hover:bg-blue-700 disabled:opacity-50">
+                                                                    className="rounded-xl bg-blue-600 px-2.5 py-1.5 text-[10px] font-black text-white hover:bg-blue-700 disabled:opacity-50">
                                                                     Aceptar ERP
                                                                 </button>
                                                             )}
                                                             {isCatalogConflict && canForceCatalogConflicts && (
                                                                 <button onClick={() => void handleCatalogConflictAction(item, 'FORCE')} disabled={retryingDocumentKey !== null || item.raw?.conflictCurrent === undefined}
-                                                                    className="inline-flex items-center justify-center rounded-lg border border-red-800 bg-red-700 px-3 py-2 text-[10px] font-black uppercase tracking-wider text-white hover:bg-red-800 disabled:opacity-40"
+                                                                    className="rounded-xl bg-red-700 px-2.5 py-1.5 text-[10px] font-black text-white hover:bg-red-800 disabled:opacity-40"
                                                                     title={item.raw?.conflictCurrent === undefined ? 'Refresca el conflicto para obtener el valor vigente del ERP.' : 'Forzar el valor local'}>
                                                                     Forzar
                                                                 </button>
@@ -1519,7 +1511,7 @@ const SyncSettings: React.FC<SyncSettingsProps> = ({ config, currentUser, roles,
                                                         </div>
                                                         {rowRetryFeedback && (
                                                             <div
-                                                                className={`mt-2 text-[10px] font-bold ${
+                                                                className={`mt-1.5 text-[10px] font-bold ${
                                                                     rowRetryFeedback.type === 'success'
                                                                         ? 'text-emerald-600'
                                                                         : rowRetryFeedback.type === 'error'
@@ -1532,262 +1524,346 @@ const SyncSettings: React.FC<SyncSettingsProps> = ({ config, currentUser, roles,
                                                         )}
                                                     </td>
                                                 </tr>
-                                                );
-                                            })}
-                                            {filteredAuditData.length === 0 && (
-                                                <tr>
-                                                    <td colSpan={6} className="py-12 text-center text-gray-400 italic">
-                                                        {isLoadingAudit ? 'Cargando documentos locales...' : auditLoadError ? 'Lista de documentos no disponible.' : 'No se encontraron documentos procesados.'}
-                                                    </td>
-                                                </tr>
-                                            )}
-                                        </tbody>
-                                    </table>
+                                            );
+                                        })}
+                                        {filteredAuditData.length === 0 && (
+                                            <tr>
+                                                <td colSpan={7} className="py-12 text-center text-slate-400 text-sm font-semibold">
+                                                    {isLoadingAudit ? 'Cargando documentos locales...' : auditLoadError ? 'Lista de documentos no disponible.' : 'No hay documentos para el filtro seleccionado.'}
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            {/* Pagination Controls */}
+                            {filteredAuditData.length > 0 && (
+                                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 py-1 px-1">
+                                    <div className="text-xs font-semibold text-slate-500">
+                                        Mostrando <span className="text-slate-800 font-bold">{startIndex + 1}</span> – <span className="text-slate-800 font-bold">{endIndex}</span> de <span className="text-slate-800 font-bold">{auditTotal}</span>
+                                    </div>
+                                    <div className="flex items-center gap-3">
+                                        <div className="flex bg-white border border-gray-200 p-0.5 rounded-xl gap-0.5">
+                                            {[10, 25, 50].map(val => (
+                                                <button
+                                                    key={val}
+                                                    onClick={() => setRowsPerPage(val)}
+                                                    className={`px-2.5 py-1 rounded-lg text-xs font-extrabold transition-all ${rowsPerPage === val
+                                                        ? 'bg-slate-900 text-white'
+                                                        : 'text-slate-500 hover:text-slate-800'}`}
+                                                >
+                                                    {val}
+                                                </button>
+                                            ))}
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <button
+                                                disabled={currentPage === 1}
+                                                onClick={() => {
+                                                    setCurrentPage(prev => Math.max(1, prev - 1));
+                                                    document.querySelector('.audit-table-container')?.scrollTo({ top: 0, behavior: 'smooth' });
+                                                }}
+                                                className="p-2 bg-white border border-gray-200 rounded-xl text-slate-600 hover:bg-slate-50 disabled:opacity-30"
+                                            >
+                                                <ArrowRight size={16} className="rotate-180" />
+                                            </button>
+                                            <span className="text-xs font-extrabold text-slate-600">
+                                                {currentPage} / {totalPages || 1}
+                                            </span>
+                                            <button
+                                                disabled={currentPage >= totalPages}
+                                                onClick={() => {
+                                                    setCurrentPage(prev => Math.min(totalPages, prev + 1));
+                                                    document.querySelector('.audit-table-container')?.scrollTo({ top: 0, behavior: 'smooth' });
+                                                }}
+                                                className="p-2 bg-white border border-gray-200 rounded-xl text-slate-600 hover:bg-slate-50 disabled:opacity-30"
+                                            >
+                                                <ArrowRight size={16} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* TAB 2: ESTADO Y CONEXIÓN */}
+                    {activeTab === 'CONNECTION' && (
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 animate-in slide-in-from-bottom-2 duration-200">
+                            {/* Channel & Sync Profile Card */}
+                            <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-sm space-y-4">
+                                <div className="flex items-start justify-between gap-3">
+                                    <div>
+                                        <h3 className="text-sm font-black uppercase tracking-wider text-slate-800">Conexión y Canal</h3>
+                                        <p className="text-xs text-slate-500 mt-0.5">Perfil activo y destino de envío de operaciones.</p>
+                                    </div>
+                                    {syncTarget.kind === 'POS_CLOUD_STAGING' && (
+                                        <button
+                                            onClick={handleSendCloudSnapshot}
+                                            disabled={isSendingSnapshot}
+                                            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-[11px] font-extrabold text-white hover:bg-slate-800 disabled:opacity-40"
+                                        >
+                                            <UploadCloud size={14} className={isSendingSnapshot ? 'animate-pulse' : ''} />
+                                            Snapshot
+                                        </button>
+                                    )}
                                 </div>
 
-                                {/* Pagination Controls */}
-                                {filteredAuditData.length > 0 && (
-                                    <div className="flex flex-col md:flex-row items-center justify-between gap-4 py-2 px-2 animate-in fade-in slide-in-from-bottom-2 duration-500">
-                                        {/* Records Summary */}
-                                        <div className="text-sm font-medium text-gray-400">
-                                            Mostrando <span className="text-gray-700 font-bold">{filteredAuditData.length > 0 ? startIndex + 1 : 0}</span> - <span className="text-gray-700 font-bold">{endIndex}</span> de <span className="text-gray-700 font-bold">{auditTotal}</span> documentos
+                                <div className="grid grid-cols-2 gap-2.5">
+                                    {[
+                                        ['Producto', syncProfile.contractedProduct],
+                                        ['Runtime POS', syncProfile.posRuntime],
+                                        ['Canal cloud', syncTarget.kind],
+                                        ['Fuente maestros', syncTarget.dataMaster],
+                                        ['Envío ventas ERP', syncTarget.canPushOperations ? 'HABILITADO' : 'PAUSADO'],
+                                        ['ERP listo ventas', syncProfile.erpReadyForSales ? 'LISTO' : 'NO'],
+                                    ].map(([label, value]) => (
+                                        <div key={label} className="rounded-xl bg-slate-50 border border-slate-100 p-3">
+                                            <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">{label}</div>
+                                            <div className="mt-0.5 text-xs font-black text-slate-800 break-words">{value}</div>
                                         </div>
+                                    ))}
+                                </div>
 
-                                        {/* Navigation and Density */}
-                                        <div className="flex items-center gap-6">
-                                            {/* Density Selector */}
-                                            <div className="flex items-center gap-2">
-                                                <span className="text-xs font-black text-gray-400 uppercase tracking-widest">Filas:</span>
-                                                <div className="flex bg-gray-100 p-1 rounded-xl gap-1">
-                                                    {[10, 25, 50].map(val => (
-                                                        <button
-                                                            key={val}
-                                                            onClick={() => setRowsPerPage(val)}
-                                                            className={`px-3 py-1 rounded-lg text-xs font-black transition-all ${rowsPerPage === val
-                                                                ? 'bg-white text-blue-600 shadow-sm'
-                                                                : 'text-gray-400 hover:text-gray-600'}`}
-                                                        >
-                                                            {val}
-                                                        </button>
-                                                    ))}
+                                {Object.keys(diagnosticCounts).length > 0 && (
+                                    <div>
+                                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">Registros locales</div>
+                                        <div className="grid grid-cols-4 gap-2">
+                                            {Object.entries(diagnosticCounts).map(([collection, count]) => (
+                                                <div key={collection} className="rounded-xl bg-slate-50 px-2 py-2 text-center border border-slate-100">
+                                                    <div className="text-[9px] font-bold uppercase text-slate-400 truncate">{collection}</div>
+                                                    <div className="text-sm font-black text-slate-900">{count}</div>
                                                 </div>
-                                            </div>
-
-                                            {/* Navigation Buttons */}
-                                            <div className="flex items-center gap-3">
-                                                <button
-                                                    disabled={currentPage === 1}
-                                                    onClick={() => {
-                                                        setCurrentPage(prev => Math.max(1, prev - 1));
-                                                        document.querySelector('.audit-table-container')?.scrollTo({ top: 0, behavior: 'smooth' });
-                                                    }}
-                                                    className="p-2 bg-white border border-gray-200 rounded-xl text-gray-600 hover:bg-gray-50 hover:text-blue-600 disabled:opacity-30 disabled:hover:bg-white disabled:hover:text-gray-600 transition-all font-bold group"
-                                                >
-                                                    <ArrowRight size={18} className="rotate-180 group-active:-translate-x-1 transition-transform" />
-                                                </button>
-
-                                                <div className="px-4 py-2 bg-gray-50 rounded-xl text-xs font-black text-gray-500 uppercase tracking-widest border border-gray-100 italic">
-                                                    Página <span className="text-blue-600 font-bold">{currentPage}</span> de <span className="text-gray-800 font-bold">{totalPages || 1}</span>
-                                                </div>
-
-                                                <button
-                                                    disabled={currentPage >= totalPages}
-                                                    onClick={() => {
-                                                        setCurrentPage(prev => Math.min(totalPages, prev + 1));
-                                                        document.querySelector('.audit-table-container')?.scrollTo({ top: 0, behavior: 'smooth' });
-                                                    }}
-                                                    className="p-2 bg-white border border-gray-200 rounded-xl text-gray-600 hover:bg-gray-50 hover:text-blue-600 disabled:opacity-30 disabled:hover:bg-white disabled:hover:text-gray-600 transition-all font-bold group"
-                                                >
-                                                    <ArrowRight size={18} className="group-active:translate-x-1 transition-transform" />
-                                                </button>
-                                            </div>
+                                            ))}
                                         </div>
                                     </div>
                                 )}
                             </div>
-                        )}
 
-                        {activeTab === 'TERMINALS' && isMaster && (
-                            <div className="space-y-8 animate-in slide-in-from-bottom-4 duration-300">
-                                {/* Connected Terminals (Master Only) */}
-                                <div className="mt-8 space-y-8">
-                                    {/* Operational Stats Section */}
+                            {/* CONFIG_PUSH_V2 Card */}
+                            <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-sm space-y-4">
+                                <div className="flex items-start justify-between gap-3">
                                     <div>
-                                        <h3 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-                                            <Database size={24} className="text-blue-600" /> Documentos Recibidos por Terminal
-                                        </h3>
-                                        <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
-                                            <table className="w-full">
-                                                <thead className="bg-blue-50 border-b border-blue-100">
-                                                    <tr>
-                                                        <th className="text-left py-4 px-6 text-xs font-bold text-blue-800 uppercase">Terminal</th>
-                                                        <th className="text-center py-4 px-6 text-xs font-bold text-blue-800 uppercase">Ventas (Txns)</th>
-                                                        <th className="text-center py-4 px-6 text-xs font-bold text-blue-800 uppercase">Mov. Inventario</th>
-                                                        <th className="text-center py-4 px-6 text-xs font-bold text-blue-800 uppercase">Cierres (Z)</th>
-                                                        <th className="text-center py-4 px-6 text-xs font-bold text-blue-800 uppercase">Pendientes</th>
-                                                        <th className="text-center py-4 px-6 text-xs font-bold text-blue-800 uppercase">Errores</th>
-                                                        <th className="text-right py-4 px-6 text-xs font-bold text-blue-800 uppercase">Última Actividad</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody className="divide-y divide-gray-50">
-                                                    {connectedTerminals.length === 0 ? (
-                                                        <tr>
-                                                            <td colSpan={7} className="py-8 text-center text-gray-400 italic">
-                                                                No hay datos operativos recibidos aún.
-                                                            </td>
-                                                        </tr>
-                                                    ) : (
-                                                        connectedTerminals.map((t) => (
-                                                            <tr key={t.terminalId} className="hover:bg-gray-50/50 transition-colors">
-                                                                <td className="py-4 px-6">
-                                                                    <div className="font-bold text-gray-700 flex items-center gap-2">
-                                                                        <Monitor size={16} className="text-gray-400" />
-                                                                        {t.terminalId}
-                                                                    </div>
-                                                                </td>
-                                                                <td className="py-4 px-6 text-center">
-                                                                    <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-700 font-bold text-sm">
-                                                                        {t.transactions || 0}
-                                                                    </span>
-                                                                </td>
-                                                                <td className="py-4 px-6 text-center">
-                                                                    <span className="px-3 py-1 rounded-full bg-blue-100 text-blue-700 font-bold text-sm">
-                                                                        {t.movements || 0}
-                                                                    </span>
-                                                                </td>
-                                                                <td className="py-4 px-6 text-center">
-                                                                    <span className="px-3 py-1 rounded-full bg-purple-100 text-purple-700 font-bold text-sm">
-                                                                        {t.zReports || 0}
-                                                                    </span>
-                                                                </td>
-                                                                <td className="py-4 px-6 text-center">
-                                                                    <span className={`px-3 py-1 rounded-full font-bold text-sm ${t.pending > 0 ? 'bg-yellow-100 text-yellow-700' : 'bg-gray-100 text-gray-400'}`}>
-                                                                        {t.pending || 0}
-                                                                    </span>
-                                                                </td>
-                                                                <td className="py-4 px-6 text-center">
-                                                                    <span className={`px-3 py-1 rounded-full font-bold text-sm ${t.errors > 0 ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-400'}`}>
-                                                                        {t.errors || 0}
-                                                                    </span>
-                                                                </td>
-                                                                <td className="py-4 px-6 text-right">
-                                                                    <div className="text-sm font-medium text-gray-700">
-                                                                        {t.lastActivity ? new Date(t.lastActivity).toLocaleString() : 'Nunca'}
-                                                                    </div>
-                                                                </td>
-                                                            </tr>
-                                                        ))
-                                                    )}
-                                                </tbody>
-                                            </table>
-                                        </div>
+                                        <h3 className="text-sm font-black uppercase tracking-wider text-slate-800">Configuración recibida</h3>
+                                        <p className="text-xs text-slate-500 mt-0.5">Último paquete CONFIG_PUSH_V2 aplicado en esta caja.</p>
                                     </div>
+                                    <button
+                                        onClick={handleRetryConfigPush}
+                                        disabled={isRetryingConfigPush}
+                                        className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-[11px] font-extrabold text-white hover:bg-blue-700 disabled:opacity-50"
+                                    >
+                                        <RotateCcw size={13} className={isRetryingConfigPush ? 'animate-spin' : ''} />
+                                        Actualizar
+                                    </button>
+                                </div>
 
-                                    {/* Connection Status Section */}
-                                    <div>
-                                        <h3 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-                                            <Monitor size={24} className="text-purple-600" /> Estado de Conexión de Terminales
-                                        </h3>
-                                        <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
-                                            <table className="w-full">
-                                                <thead className="bg-purple-50 border-b border-purple-100">
-                                                    <tr>
-                                                        <th className="text-left py-4 px-6 text-xs font-bold text-purple-800 uppercase">Terminal ID</th>
-                                                        <th className="text-left py-4 px-6 text-xs font-bold text-purple-800 uppercase">Dirección IP</th>
-                                                        <th className="text-center py-4 px-6 text-xs font-bold text-purple-800 uppercase">Última Conexión</th>
-                                                        <th className="text-right py-4 px-6 text-xs font-bold text-purple-800 uppercase">Estado</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody className="divide-y divide-gray-50">
-                                                    {connectedTerminals.map((t) => (
-                                                        <tr key={t.terminalId} className="hover:bg-gray-50/50 transition-colors">
-                                                            <td className="py-4 px-6">
-                                                                <div className="font-bold text-gray-700 flex items-center gap-2">
-                                                                    <Laptop size={16} className="text-gray-400" />
-                                                                    {t.terminalId}
-                                                                </div>
-                                                            </td>
-                                                            <td className="py-4 px-6 font-mono text-sm text-gray-600">
-                                                                {t.ip}
-                                                            </td>
-                                                            <td className="py-4 px-6 text-center">
-                                                                <div className="flex flex-col items-center">
-                                                                    <span className="text-sm font-medium text-gray-700">
-                                                                        {new Date(t.lastSeen).toLocaleTimeString()}
-                                                                    </span>
-                                                                    <span className="text-xs text-gray-400">
-                                                                        Hace {Math.floor((Date.now() - new Date(t.lastSeen).getTime()) / 60000)} min
-                                                                    </span>
-                                                                </div>
-                                                            </td>
-                                                            <td className="py-4 px-6 text-right">
-                                                                <div className="flex justify-end">
-                                                                    <span className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${t.status === 'MASTER'
-                                                                        ? 'bg-purple-100 text-purple-700'
-                                                                        : t.status === 'ONLINE'
-                                                                            ? 'bg-emerald-100 text-emerald-700'
-                                                                            : 'bg-gray-100 text-gray-500'
-                                                                        }`}>
-                                                                        {t.status === 'MASTER' ? (
-                                                                            <><Server size={14} /> Local (Master)</>
-                                                                        ) : t.status === 'ONLINE' ? (
-                                                                            <><Wifi size={14} /> En Línea</>
-                                                                        ) : (
-                                                                            <><WifiOff size={14} /> Desconectado</>
-                                                                        )}
-                                                                    </span>
-                                                                </div>
-                                                            </td>
-                                                        </tr>
-                                                    ))}
-                                                </tbody>
-                                            </table>
+                                <div className="grid grid-cols-2 gap-2.5">
+                                    {[
+                                        ['Moneda base', configPushDiagnostics?.baseCurrency || 'N/D'],
+                                        ['Monedas activas', configPushDiagnostics?.enabledCurrencies.join(', ') || 'N/D'],
+                                        ['Versión config', String(configPushDiagnostics?.configVersion ?? 'N/D')],
+                                        ['Última aplicación', configPushDiagnostics?.appliedAt
+                                            ? new Date(configPushDiagnostics.appliedAt).toLocaleString()
+                                            : 'N/D'],
+                                    ].map(([label, value]) => (
+                                        <div key={label} className="rounded-xl bg-slate-50 border border-slate-100 p-3">
+                                            <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">{label}</div>
+                                            <div className="mt-0.5 text-xs font-black text-slate-800 break-words">{value}</div>
                                         </div>
+                                    ))}
+                                </div>
+
+                                <div className="rounded-xl bg-slate-50 border border-slate-100 p-3">
+                                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Hash CONFIG_PUSH_V2</div>
+                                    <div className="mt-0.5 break-all font-mono text-[11px] font-bold text-slate-600">
+                                        {configPushDiagnostics?.versionHash || 'N/D'}
                                     </div>
                                 </div>
-                            </div>
-                        )}
 
-                        {activeTab === 'HELP' && (
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 animate-in slide-in-from-bottom-4 duration-300">
-                                {/* Help Section */}
-                                <div className="bg-blue-50 rounded-2xl p-6 border border-blue-100">
-                                    <h3 className="font-bold text-blue-800 mb-2 flex items-center gap-2">
-                                        <ShieldCheck size={18} /> Integridad de Datos
-                                    </h3>
-                                    <p className="text-sm text-blue-600 leading-relaxed">
-                                        El sistema utiliza un mecanismo de "fuente única de verdad". La terminal Master es la autoridad.
-                                        Si nota discrepancias, utilice "Forzar Subida" en el Master y luego "Sincronizar Ahora" en las esclavas.
-                                    </p>
-                                </div>
-                                <div className="bg-orange-50 rounded-2xl p-6 border border-orange-100">
-                                    <h3 className="font-bold text-orange-800 mb-2 flex items-center gap-2">
-                                        <AlertCircle size={18} /> Solución de Problemas
-                                    </h3>
-                                    <p className="text-sm text-orange-600 leading-relaxed">
-                                        Si las series de facturas no coinciden, asegúrese de que la terminal Master haya completado una subida exitosa.
-                                        Verifique que ambas terminales estén en la misma red si usa sincronización local.
-                                    </p>
-                                </div>
+                                {configPushRetryResult && (
+                                    <div className={`rounded-xl border px-3.5 py-2.5 text-xs font-bold ${
+                                        configPushRetryResult.type === 'success'
+                                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                            : 'border-red-200 bg-red-50 text-red-800'
+                                    }`}>
+                                        {configPushRetryResult.message}
+                                    </div>
+                                )}
                             </div>
-                        )}
-                    </div>
+
+                            {/* Slave Connection Config (Only when not Master) */}
+                            {!isMaster && (
+                                <div className="lg:col-span-2 bg-white rounded-2xl border border-blue-200 p-5 shadow-sm space-y-4">
+                                    <div>
+                                        <h3 className="text-sm font-black uppercase tracking-wider text-blue-900 flex items-center gap-2">
+                                            <Globe size={16} /> Conexión a Terminal Master
+                                        </h3>
+                                        <p className="text-xs text-slate-500 mt-1">
+                                            URL del Master en la red local (puerto <strong>3001</strong>). Ejemplo: <code className="bg-blue-50 px-1.5 py-0.5 rounded">https://192.168.1.100:3001</code>
+                                        </p>
+                                    </div>
+                                    <div className="flex flex-col sm:flex-row gap-2.5">
+                                        <input
+                                            type="text"
+                                            value={masterUrl}
+                                            onChange={(e) => setMasterUrl(e.target.value)}
+                                            placeholder="https://192.168.1.100:3001"
+                                            className="flex-1 px-3.5 py-2.5 rounded-xl border border-blue-200 focus:border-blue-500 focus:outline-none font-mono text-sm"
+                                        />
+                                        <button
+                                            onClick={handleTestConnection}
+                                            disabled={isTestingConnection || !masterUrl}
+                                            className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2"
+                                        >
+                                            {isTestingConnection ? <><RefreshCw className="animate-spin" size={14} /> Probando...</> : 'Probar'}
+                                        </button>
+                                        <button
+                                            onClick={async () => {
+                                                try {
+                                                    await syncManager.setMasterUrl(masterUrl);
+                                                    alert('✅ Configuración guardada y conexión establecida exitosamente');
+                                                    await loadStatus();
+                                                } catch (error) {
+                                                    console.error('Error saving config:', error);
+                                                    alert('⚠️ Configuración guardada, pero no se pudo conectar con el Master: ' + (error instanceof Error ? error.message : 'Error desconocido'));
+                                                    await loadStatus();
+                                                }
+                                            }}
+                                            disabled={!masterUrl}
+                                            className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2"
+                                        >
+                                            <CheckCircle2 size={14} /> Guardar
+                                        </button>
+                                    </div>
+                                    {connectionStatus?.masterUrl && (
+                                        <p className="text-xs text-blue-600 font-semibold">✓ Configurado: {connectionStatus.masterUrl}</p>
+                                    )}
+                                    <div className="pt-3 border-t border-slate-100">
+                                        <button
+                                            onClick={async () => {
+                                                if (await clicConfirm('⚠️ SOPORTE: ¿Deseas resetear la identidad física de este dispositivo?\n\nAl hacerlo:\n- Se generará un nuevo device_id DEV-*.\n- Alfa-Admin deberá reautorizar este equipo.\n- Se borrará la IP de la Maestra guardada.\n- Se reseteará la configuración local.\n\nNo uses esta opción para limpiar solo la BD local.')) {
+                                                    try {
+                                                        await resetDeviceIdentityBySupport();
+                                                        localStorage.removeItem('pos_master_ip');
+                                                        localStorage.removeItem('CLIC_POS_MASTER_URL');
+                                                        localStorage.removeItem('pos_sync_status');
+                                                        await db.deleteDocument('config', 'config' as any);
+                                                        window.location.reload();
+                                                    } catch (err) {
+                                                        console.error("Error during reset:", err);
+                                                        alert("Error al resetear. Se recomienda limpiar el caché del navegador manualmente.");
+                                                    }
+                                                }
+                                            }}
+                                            className="w-full py-2.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl font-bold text-xs flex items-center justify-center gap-2 border border-red-100"
+                                        >
+                                            <Monitor size={15} /> Resetear identidad del dispositivo (Soporte)
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* TAB 3: CAJAS (TERMINALS) */}
+                    {activeTab === 'TERMINALS' && isMaster && (
+                        <div className="space-y-4 animate-in slide-in-from-bottom-2 duration-200">
+                            <div className="overflow-auto rounded-2xl border border-gray-200/80 bg-white shadow-sm">
+                                <table className="w-full">
+                                    <thead className="bg-slate-50 border-b border-gray-200">
+                                        <tr>
+                                            <th className="text-left py-3 px-4 text-[10px] font-black text-slate-400 uppercase">Caja / Terminal</th>
+                                            <th className="text-center py-3 px-3 text-[10px] font-black text-slate-400 uppercase">Ventas</th>
+                                            <th className="text-center py-3 px-3 text-[10px] font-black text-slate-400 uppercase">Inv.</th>
+                                            <th className="text-center py-3 px-3 text-[10px] font-black text-slate-400 uppercase">Cierres Z</th>
+                                            <th className="text-center py-3 px-3 text-[10px] font-black text-slate-400 uppercase">En cola</th>
+                                            <th className="text-center py-3 px-3 text-[10px] font-black text-slate-400 uppercase">Errores</th>
+                                            <th className="text-right py-3 px-4 text-[10px] font-black text-slate-400 uppercase">Estado</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {connectedTerminals.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={7} className="py-10 text-center text-slate-400 text-sm font-semibold">
+                                                    No hay cajas conectadas reportando actividad aún.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            connectedTerminals.map((t) => (
+                                                <tr key={t.terminalId} className="hover:bg-slate-50/60">
+                                                    <td className="py-3 px-4">
+                                                        <div className="font-bold text-slate-800 text-xs sm:text-sm flex items-center gap-2">
+                                                            <Laptop size={15} className="text-slate-400" /> {t.terminalId}
+                                                        </div>
+                                                        {t.ip && <div className="text-[10px] font-mono text-slate-400 ml-6">{t.ip}</div>}
+                                                    </td>
+                                                    <td className="py-3 px-3 text-center"><span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-extrabold text-xs">{t.transactions || 0}</span></td>
+                                                    <td className="py-3 px-3 text-center"><span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 font-extrabold text-xs">{t.movements || 0}</span></td>
+                                                    <td className="py-3 px-3 text-center"><span className="px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 font-extrabold text-xs">{t.zReports || 0}</span></td>
+                                                    <td className="py-3 px-3 text-center"><span className={`px-2.5 py-0.5 rounded-full font-extrabold text-xs ${t.pending > 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-400'}`}>{t.pending || 0}</span></td>
+                                                    <td className="py-3 px-3 text-center"><span className={`px-2.5 py-0.5 rounded-full font-extrabold text-xs ${t.errors > 0 ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-400'}`}>{t.errors || 0}</span></td>
+                                                    <td className="py-3 px-4 text-right">
+                                                        <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
+                                                            t.status === 'MASTER'
+                                                                ? 'bg-purple-100 text-purple-700'
+                                                                : t.status === 'ONLINE'
+                                                                    ? 'bg-emerald-100 text-emerald-700'
+                                                                    : 'bg-slate-100 text-slate-500'
+                                                        }`}>
+                                                            {t.status === 'MASTER' ? <><Server size={12} /> Master</> : t.status === 'ONLINE' ? <><Wifi size={12} /> En línea</> : <><WifiOff size={12} /> Offline</>}
+                                                        </span>
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* TAB 4: AYUDA */}
+                    {activeTab === 'HELP' && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-in slide-in-from-bottom-2 duration-200">
+                            <div className="bg-white rounded-2xl p-5 border border-gray-200/80 shadow-sm">
+                                <h3 className="font-black text-slate-800 text-sm mb-2 flex items-center gap-2">
+                                    <ShieldCheck size={17} className="text-blue-600" /> Cómo funciona la sincronización
+                                </h3>
+                                <p className="text-xs text-slate-600 leading-relaxed">
+                                    Cada ticket se guarda primero localmente en SQLite y se encola en <strong>Outbox v2</strong>. Al confirmarse en el servidor, su estado cambia automáticamente a <strong>Sincronizado</strong> sin detener la facturación.
+                                </p>
+                            </div>
+                            <div className="bg-white rounded-2xl p-5 border border-gray-200/80 shadow-sm">
+                                <h3 className="font-black text-slate-800 text-sm mb-2 flex items-center gap-2">
+                                    <AlertCircle size={17} className="text-amber-600" /> Si ves documentos con error
+                                </h3>
+                                <p className="text-xs text-slate-600 leading-relaxed">
+                                    Toca la tarjeta <strong>Con error</strong> para filtrar los documentos bloqueados, revisa el motivo en <strong>Detalle</strong> y pulsa <strong>Reintentar</strong>. Si necesitas alinear tickets históricos, usa <strong>Reconciliar estados locales</strong> en el menú ⋯.
+                                </p>
+                            </div>
+                        </div>
+                    )}
                 </div>
             </div>
 
-            {/* JSON Modal */}
+            {/* Document Detail / JSON Inspector Modal */}
             {selectedJson && (
-                <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-6 animate-in fade-in duration-200">
-                    <div className="bg-white rounded-3xl w-full max-w-2xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
-                        <div className="px-8 py-6 border-b flex justify-between items-center bg-gray-50">
-                            <div>
-                                <h3 className="text-xl font-black text-gray-800">Detalles del Documento</h3>
-                                <p className="text-xs text-gray-500 mt-1">JSON editable para seleccionar, copiar y enviar: {selectedJson.displayId || selectedJson.id || selectedJson.code}</p>
+                <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-end sm:items-center justify-center p-0 sm:p-6 animate-in fade-in duration-150">
+                    <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-2xl max-h-[88vh] shadow-2xl overflow-hidden flex flex-col">
+                        <div className="px-5 py-4 border-b flex justify-between items-center bg-slate-50 shrink-0">
+                            <div className="min-w-0">
+                                <h3 className="text-base font-black text-slate-900 truncate">
+                                    {selectedJson.displayId || selectedJson.id || selectedJson.code || 'Documento'}
+                                </h3>
+                                <p className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                                    Estado: {selectedJson.syncStatus || 'PENDING'} {selectedJson.outboxStatus ? `· Outbox: ${selectedJson.outboxStatus}` : ''}
+                                </p>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 shrink-0">
                                 <button
                                     onClick={handleCopySelectedJson}
-                                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-black uppercase tracking-wider transition-all ${
+                                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold transition-all ${
                                         jsonCopyStatus === 'COPIED'
                                             ? 'bg-emerald-100 text-emerald-700'
                                             : jsonCopyStatus === 'ERROR'
@@ -1795,29 +1871,41 @@ const SyncSettings: React.FC<SyncSettingsProps> = ({ config, currentUser, roles,
                                                 : 'bg-blue-600 text-white hover:bg-blue-700'
                                     }`}
                                 >
-                                    {jsonCopyStatus === 'COPIED' ? <Check size={16} /> : <Copy size={16} />}
-                                    {jsonCopyStatus === 'COPIED' ? 'Copiado' : jsonCopyStatus === 'ERROR' ? 'No copió' : 'Copiar JSON'}
+                                    {jsonCopyStatus === 'COPIED' ? <Check size={14} /> : <Copy size={14} />}
+                                    {jsonCopyStatus === 'COPIED' ? 'Copiado' : jsonCopyStatus === 'ERROR' ? 'Error' : 'Copiar'}
                                 </button>
-                                <button onClick={() => setSelectedJson(null)} className="p-2 hover:bg-gray-200 rounded-full transition-colors text-gray-400"><X /></button>
+                                <button onClick={() => setSelectedJson(null)} className="p-2 hover:bg-gray-200 rounded-full text-slate-500"><X size={18} /></button>
                             </div>
                         </div>
-                        <div className="p-8">
+                        <div className="p-5 overflow-y-auto flex-1 space-y-3">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                <div className="rounded-xl bg-slate-50 p-2.5 border border-slate-100">
+                                    <div className="text-[9px] font-extrabold uppercase text-slate-400">Sync Status</div>
+                                    <div className="text-xs font-black text-slate-800 truncate">{selectedJson.syncStatus || 'PENDING'}</div>
+                                </div>
+                                <div className="rounded-xl bg-slate-50 p-2.5 border border-slate-100">
+                                    <div className="text-[9px] font-extrabold uppercase text-slate-400">Outbox v2</div>
+                                    <div className="text-xs font-black text-slate-800 truncate">{selectedJson.outboxStatus || 'N/A'}</div>
+                                </div>
+                                <div className="rounded-xl bg-slate-50 p-2.5 border border-slate-100">
+                                    <div className="text-[9px] font-extrabold uppercase text-slate-400">NCF / e-CF</div>
+                                    <div className="text-xs font-black text-slate-800 truncate">{selectedJson.ncf || 'N/A'}</div>
+                                </div>
+                                <div className="rounded-xl bg-slate-50 p-2.5 border border-slate-100">
+                                    <div className="text-[9px] font-extrabold uppercase text-slate-400">Sincronizado</div>
+                                    <div className="text-xs font-black text-slate-800 truncate">
+                                        {selectedJson.syncedAt ? new Date(selectedJson.syncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Pendiente'}
+                                    </div>
+                                </div>
+                            </div>
                             <textarea
                                 key={selectedJson.displayId || selectedJson.id || selectedJson.code || selectedJsonText.length}
                                 defaultValue={selectedJsonText}
                                 spellCheck={false}
                                 onFocus={(event) => event.currentTarget.select()}
-                                className="h-[500px] w-full resize-none rounded-2xl border border-slate-800 bg-slate-950 p-6 font-mono text-sm leading-relaxed text-emerald-300 outline-none ring-0 selection:bg-emerald-200 selection:text-slate-950"
+                                className="h-[360px] w-full resize-none rounded-2xl border border-slate-800 bg-slate-950 p-4 font-mono text-xs leading-relaxed text-emerald-300 outline-none selection:bg-emerald-200 selection:text-slate-950"
                                 style={{ userSelect: 'text', WebkitUserSelect: 'text' }}
                             />
-                            <div className="mt-8">
-                                <button
-                                    onClick={() => setSelectedJson(null)}
-                                    className="w-full py-4 bg-slate-900 text-white font-black rounded-2xl active:scale-95 transition-all shadow-lg shadow-slate-200"
-                                >
-                                    Cerrar Vista Técnica
-                                </button>
-                            </div>
                         </div>
                     </div>
                 </div>
