@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { resolveSyncTarget } from '../services/sync/SyncProfile';
 
 const createMemoryStorage = (initial: Record<string, string> = {}) => {
   const map = new Map<string, string>(Object.entries(initial));
@@ -282,4 +283,35 @@ test('getEffectiveFiscalComplianceConfig preserves ECF mode even when terminal f
   const effective = getEffectiveFiscalComplianceConfig(buildNoneBusinessConfig(), terminalConfig);
   assert.equal(resolveTerminalFiscalMode(terminalConfig), 'ECF');
   assert.equal(effective.mode, 'ECF');
+});
+
+test('resolveSyncTarget enables canPushOperations for BOUND POS_ERP terminal with LEGACY_LOCAL_STORAGE profile', () => {
+  const storage = createMemoryStorage({
+    clic_terminal_binding_status: 'BOUND',
+    clic_sync_profile: JSON.stringify({
+      contractedProduct: 'POS_ERP',
+      posRuntime: 'MASTER',
+      cloudChannel: 'ERP_ACTIVE',
+      dataMaster: 'ERP',
+      cloudSyncEnabled: true,
+      customerErpAccess: true,
+      erpUiEnabled: true,
+      contractSource: 'LEGACY_LOCAL_STORAGE',
+      erpReadyForSales: false,
+      readyForErpActivation: false,
+      erpBaseUrl: 'https://alfa-rms.vercel.app',
+      erpTerminalId: terminalId,
+      erpTenantId: '76427806-3a64-450e-a875-12568eb486ba',
+    }),
+  });
+  const prevStorage = (globalThis as any).localStorage;
+  (globalThis as any).localStorage = storage;
+  try {
+    const target = resolveSyncTarget();
+    assert.equal(target.kind, 'ERP_ACTIVE');
+    assert.equal(target.canPushOperations, true);
+    assert.equal(target.reason, undefined);
+  } finally {
+    (globalThis as any).localStorage = prevStorage;
+  }
 });
