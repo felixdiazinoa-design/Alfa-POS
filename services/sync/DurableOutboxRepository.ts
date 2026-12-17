@@ -298,13 +298,15 @@ export class DurableOutboxRepository {
 
     async markRejected(eventId: string, error: string): Promise<void> {
         const now = new Date().toISOString();
+        const trimmedError = error.slice(0, 1_000);
         await this.requireSql()(
             `UPDATE sync_outbox_v2
              SET status = 'REJECTED', lease_owner = NULL, lease_expires_at = NULL,
                  next_retry_at = NULL, updated_at = ?, last_error = ?
              WHERE event_id = ? AND status IN ('SENDING','RETRY_WAIT','PENDING')`,
-            [now, error.slice(0, 1_000), eventId]
+            [now, trimmedError, eventId]
         );
+        await this.propagateDocumentSyncStatus(eventId, 'BLOCKED_FUNCTIONAL', { syncError: trimmedError });
         await this.refreshMetrics();
     }
 
@@ -317,6 +319,7 @@ export class DurableOutboxRepository {
              WHERE event_id = ? AND status IN ('SENDING','SYNCED_MASTER')`,
             [timestamp, timestamp, eventId]
         );
+        await this.propagateDocumentSyncStatus(eventId, 'SYNCED_MASTER', { syncedAt: timestamp });
         await this.refreshMetrics();
     }
 
@@ -329,8 +332,95 @@ export class DurableOutboxRepository {
              WHERE event_id = ? AND status IN ('SENDING','SYNCED_MASTER','APPLIED_ERP')`,
             [timestamp, timestamp, eventId]
         );
+        await this.propagateDocumentSyncStatus(eventId, 'APPLIED_ERP', { syncedAt: timestamp });
         syncMetrics.markErpApplied(timestamp);
         await this.refreshMetrics();
+    }
+
+    private async propagateDocumentSyncStatus(
+        eventId: string,
+        syncStatus: 'SYNCED_MASTER' | 'APPLIED_ERP' | 'BLOCKED_FUNCTIONAL',
+        meta: { syncedAt?: string; syncError?: string } = {}
+    ): Promise<void> {
+        if (!this.database.executeSQL) return;
+        try {
+            const lookup = await this.database.executeSQL(
+                `SELECT aggregate_type, aggregate_id FROM sync_outbox_v2 WHERE event_id = ? LIMIT 1`,
+                [eventId]
+            );
+            const row = rowsFromResult(lookup)[0];
+            if (!row?.aggregate_id) return;
+            const aggType = String(row.aggregate_type || '').trim().toUpperCase();
+            const collectionName = aggType === 'TRANSACTION'
+                ? 'transactions'
+                : (aggType === 'INVENTORY_LEDGER' || aggType === 'INVENTORY_MOVEMENT')
+                    ? 'inventoryLedger'
+                    : null;
+            if (!collectionName) return;
+
+            const nowIso = meta.syncedAt || new Date().toISOString();
+            if (syncStatus === 'BLOCKED_FUNCTIONAL') {
+                await this.database.executeSQL(
+                    `UPDATE documents
+                     SET data = json_set(data, '$.syncStatus', ?, '$.syncError', ?),
+                         updatedAt = ?
+                     WHERE collection_name = ? AND doc_id = ?`,
+                    [syncStatus, meta.syncError || 'REJECTED', nowIso, collectionName, String(row.aggregate_id)]
+                );
+            } else {
+                await this.database.executeSQL(
+                    `UPDATE documents
+                     SET data = json_set(json_remove(data, '$.syncError'), '$.syncStatus', ?, '$.syncedAt', ?),
+                         updatedAt = ?
+                     WHERE collection_name = ? AND doc_id = ?`,
+                    [syncStatus, nowIso, nowIso, collectionName, String(row.aggregate_id)]
+                );
+            }
+        } catch {
+            // Best-effort: unit tests or adapters without a documents table must not fail outbox ACK.
+        }
+    }
+
+    async reconcileDocumentStatuses(): Promise<number> {
+        if (!this.database.executeSQL) return 0;
+        try {
+            const nowIso = new Date().toISOString();
+            const res = await this.database.executeSQL(
+                `UPDATE documents
+                 SET data = json_set(
+                     json_remove(data, '$.syncError'),
+                     '$.syncStatus',
+                     (SELECT ob.status FROM sync_outbox_v2 ob
+                      WHERE ob.aggregate_id = documents.doc_id
+                        AND upper(trim(ob.aggregate_type)) = 'TRANSACTION'
+                        AND ob.status IN ('SYNCED_MASTER','APPLIED_ERP')
+                      ORDER BY ob.local_sequence DESC LIMIT 1),
+                     '$.syncedAt',
+                     COALESCE(
+                       NULLIF(json_extract(data, '$.syncedAt'), ''),
+                       (SELECT COALESCE(NULLIF(ob.erp_applied_at,''), NULLIF(ob.master_synced_at,''), ob.updated_at)
+                        FROM sync_outbox_v2 ob
+                        WHERE ob.aggregate_id = documents.doc_id
+                          AND upper(trim(ob.aggregate_type)) = 'TRANSACTION'
+                          AND ob.status IN ('SYNCED_MASTER','APPLIED_ERP')
+                        ORDER BY ob.local_sequence DESC LIMIT 1)
+                     )
+                 ),
+                 updatedAt = ?
+                 WHERE collection_name = 'transactions'
+                   AND upper(COALESCE(NULLIF(json_extract(data,'$.syncStatus'),''), '')) NOT IN ('COMPLETED','SYNCED','SYNCED_CLOUD','SYNCED_ACTIVE','SYNCED_MASTER','APPLIED_ERP')
+                   AND EXISTS (
+                     SELECT 1 FROM sync_outbox_v2 ob
+                     WHERE ob.aggregate_id = documents.doc_id
+                       AND upper(trim(ob.aggregate_type)) = 'TRANSACTION'
+                       AND ob.status IN ('SYNCED_MASTER','APPLIED_ERP')
+                   )`,
+                [nowIso]
+            );
+            return Number(res?.changes?.changes ?? res?.changes ?? 0);
+        } catch {
+            return 0;
+        }
     }
 
     async refreshMetrics(): Promise<void> {
