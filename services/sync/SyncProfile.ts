@@ -430,6 +430,10 @@ export function inferLegacySyncProfile(): SyncProfile {
         console.warn('⚠️ SyncProfile: ERP legacy keys found, but contract is not ERP_ACTIVE. Using POS_CLOUD_STAGING semantics.');
     }
 
+    const isBoundLegacyErpTerminal = isPosErp
+        && String(readStorage('clic_terminal_binding_status') || '').trim().toUpperCase() === 'BOUND'
+        && Boolean(erpBaseUrl && erpTerminalId);
+
     return normalizeProfile({
         contractedProduct,
         posRuntime: 'MASTER',
@@ -448,7 +452,9 @@ export function inferLegacySyncProfile(): SyncProfile {
         erpTenantId: firstValue(readStorage('clic_erp_sync_tenant_id'), readStorage('erp_tenant_id')),
         erpTerminalId,
         cloudStagingReady: Boolean(!isPosErp && erpBaseUrl && erpTerminalId),
-        erpReadyForSales: isPosErp ? readBoolean(['clic_erp_ready_for_sales', 'erpReadyForSales'], false) : false,
+        erpReadyForSales: isPosErp
+            ? readBoolean(['clic_erp_ready_for_sales', 'erpReadyForSales'], isBoundLegacyErpTerminal)
+            : false,
     });
 }
 
@@ -573,11 +579,19 @@ export function resolveSyncTarget(profile: SyncProfile = loadSyncProfile()): Res
         const erpRegisteredOperationalTarget = activeProfile.contractSource === 'ERP_REGISTER'
             && Boolean(activeProfile.erpBaseUrl || activeProfile.cloudBaseUrl)
             && Boolean(activeProfile.erpTerminalId);
+        const erpBoundLegacyOperationalTarget = activeProfile.contractSource === 'LEGACY_LOCAL_STORAGE'
+            && activeProfile.cloudChannel === 'ERP_ACTIVE'
+            && activeProfile.cloudSyncEnabled !== false
+            && activeProfile.syncPermissions?.canPushOperations !== false
+            && String(readStorage('clic_terminal_binding_status') || '').trim().toUpperCase() === 'BOUND'
+            && Boolean(activeProfile.erpBaseUrl || activeProfile.cloudBaseUrl)
+            && Boolean(activeProfile.erpTerminalId);
         const canPushOperations = Boolean(
             activeProfile.erpReadyForSales
             || activeProfile.readyForErpActivation
             || activeProfile.syncPermissions?.canPushOperations
             || erpRegisteredOperationalTarget
+            || erpBoundLegacyOperationalTarget
         );
 
         return {
