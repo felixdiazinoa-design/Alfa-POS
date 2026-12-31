@@ -507,7 +507,7 @@ const DocumentSettings: React.FC<DocumentSettingsProps> = ({ onClose, config: co
          const refreshedConfig = await syncManager.refreshTerminalResolvedConfig(undefined, {
             forceRemoteFetch: true,
             resolvedScopes: ['identity', 'terminal', 'documents'],
-            supplementalMode: 'none',
+            supplementalMode: 'inline',
          });
          if (loadDataRef.current) {
             await loadDataRef.current(refreshedConfig || undefined);
