@@ -23,7 +23,7 @@ import {
     type ProcessOutboxResult,
     type SendOutcome,
 } from '../../utils/loyaltyOutbox';
-import type { LoyaltyMarketingChannel } from '../../constants/egoClubLegal';
+import { EGO_CLUB_LEGAL_VERSION, type LoyaltyMarketingChannel } from '../../constants/egoClubLegal';
 
 /** Se reexporta para que la UI consuma todo el contrato desde un solo módulo. */
 export type { LoyaltyMarketingChannel };
@@ -252,7 +252,11 @@ export const buildEnrollPayload = (input: LoyaltyEnrollInput): Record<string, un
     email: String(input.email || '').trim().toLowerCase(),
     birth_date: String(input.birthDate || '').trim(),
     registration_store_id: String(input.registrationStoreId || '').trim(),
-    consents: input.consents.map(consent => ({ type: consent.type, granted: Boolean(consent.granted) })),
+    consents: input.consents.map(consent => ({
+        type: consent.type,
+        granted: Boolean(consent.granted),
+        version: EGO_CLUB_LEGAL_VERSION,
+    })),
 });
 
 /**

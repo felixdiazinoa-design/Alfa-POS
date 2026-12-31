@@ -2,13 +2,16 @@ import React, { useMemo, useState } from 'react';
 import { AlertCircle, BadgeCheck, Check, Loader2, ShieldCheck, X } from 'lucide-react';
 import type { BusinessConfig } from '../types';
 import { getStoredErpSyncBinding } from '../utils/erpSyncLifecycle';
+import { resolveErpBaseUrl } from '../utils/erpBaseUrl';
 import { isEgoClubEnabled } from '../utils/egoClub';
 import {
+    EGO_CLUB_LEGAL_VERSION,
     EGO_CLUB_MARKETING_BODY,
     EGO_CLUB_MARKETING_CHANNELS,
     EGO_CLUB_MARKETING_TITLE,
     EGO_CLUB_PRIVACY,
     EGO_CLUB_TERMS,
+    type LoyaltyLegalDocument,
 } from '../constants/egoClubLegal';
 import {
     calculateAge,
@@ -21,6 +24,7 @@ import {
     type LoyaltyEnrollInput,
     type LoyaltyMarketingChannel,
 } from '../services/loyalty/LoyaltyService';
+import { openExternalUrl } from '../services/version/posApkUpdateService';
 
 interface EgoClubEnrollModalProps {
     config: BusinessConfig;
@@ -54,6 +58,7 @@ const EgoClubEnrollModal: React.FC<EgoClubEnrollModalProps> = ({ config, onClose
     const channelStatus = useMemo(() => getLoyaltyChannelStatus('/loyalty/enroll'), []);
     const enrollmentEnabled = programEnabled && channelStatus.enabled;
     const binding = useMemo(() => getStoredErpSyncBinding(), []);
+    const legalBaseUrl = useMemo(() => resolveErpBaseUrl(), []);
     const storeId = binding.storeId || '';
     // El vínculo con el ERP trae el nombre de la sucursal; sin él la caja solo tiene
     // el UUID de la tienda y el alta lo mostraba en crudo.
@@ -144,30 +149,47 @@ const EgoClubEnrollModal: React.FC<EgoClubEnrollModalProps> = ({ config, onClose
         </label>
     );
 
+    const openLegalDocument = (path: string) => {
+        if (!legalBaseUrl) return;
+        void openExternalUrl(`${legalBaseUrl}${path}`);
+    };
+
     const consentRow = (
-        label: string,
-        description: string,
+        document: LoyaltyLegalDocument,
         checked: boolean,
         onChange: (value: boolean) => void,
     ) => (
-        <button
-            type="button"
-            disabled={!enrollmentEnabled}
-            onClick={() => onChange(!checked)}
-            className={`w-full text-left p-3 rounded-xl border-2 transition-all flex items-start gap-3 disabled:opacity-60 ${
-                checked ? 'bg-emerald-50 border-emerald-400' : 'bg-white border-gray-200 hover:border-gray-300'
-            }`}
-        >
-            <span className={`mt-0.5 w-5 h-5 shrink-0 rounded flex items-center justify-center border ${
-                checked ? 'bg-emerald-600 border-emerald-600' : 'bg-white border-gray-300'
-            }`}>
-                {checked && <Check size={14} className="text-white" />}
-            </span>
-            <span className="min-w-0">
-                <span className={`block text-sm font-bold ${checked ? 'text-emerald-800' : 'text-gray-700'}`}>{label}</span>
-                <span className="block text-[11px] text-gray-500 leading-snug">{description}</span>
-            </span>
-        </button>
+        <div className={`w-full p-3 rounded-xl border-2 transition-all ${
+            checked ? 'bg-emerald-50 border-emerald-400' : 'bg-white border-gray-200 hover:border-gray-300'
+        }`}>
+            <div className="flex items-start gap-3">
+                <button
+                    type="button"
+                    disabled={!enrollmentEnabled}
+                    onClick={() => onChange(!checked)}
+                    className="flex min-w-0 flex-1 items-start gap-3 text-left disabled:opacity-60"
+                >
+                    <span className={`mt-0.5 w-5 h-5 shrink-0 rounded flex items-center justify-center border ${
+                        checked ? 'bg-emerald-600 border-emerald-600' : 'bg-white border-gray-300'
+                    }`}>
+                        {checked && <Check size={14} className="text-white" />}
+                    </span>
+                    <span className="min-w-0">
+                        <span className={`block text-sm font-bold ${checked ? 'text-emerald-800' : 'text-gray-700'}`}>{document.title}</span>
+                        <span className="block text-[11px] text-gray-500 leading-snug">{document.summary}</span>
+                    </span>
+                </button>
+                {legalBaseUrl && (
+                    <button
+                        type="button"
+                        onClick={() => openLegalDocument(document.path)}
+                        className="shrink-0 rounded-lg px-2 py-1 text-[10px] font-black uppercase text-blue-600 hover:bg-blue-50"
+                    >
+                        Ver documento
+                    </button>
+                )}
+            </div>
+        </div>
     );
 
     return (
@@ -251,18 +273,8 @@ const EgoClubEnrollModal: React.FC<EgoClubEnrollModalProps> = ({ config, onClose
                             <ShieldCheck size={14} /> Consentimientos
                         </p>
 
-                        {consentRow(
-                            EGO_CLUB_TERMS.title,
-                            EGO_CLUB_TERMS.body[0],
-                            acceptedTerms,
-                            setAcceptedTerms,
-                        )}
-                        {consentRow(
-                            EGO_CLUB_PRIVACY.title,
-                            EGO_CLUB_PRIVACY.body[0],
-                            acceptedPrivacy,
-                            setAcceptedPrivacy,
-                        )}
+                        {consentRow(EGO_CLUB_TERMS, acceptedTerms, setAcceptedTerms)}
+                        {consentRow(EGO_CLUB_PRIVACY, acceptedPrivacy, setAcceptedPrivacy)}
 
                         <div className="p-3 rounded-xl border-2 border-gray-200 bg-white">
                             <div className="flex items-center justify-between">
@@ -297,6 +309,9 @@ const EgoClubEnrollModal: React.FC<EgoClubEnrollModalProps> = ({ config, onClose
                         {showError('consents') && (
                             <p className="text-[11px] font-bold text-red-600">{validation.errors.consents}</p>
                         )}
+                        <p className="text-[10px] text-gray-400">
+                            Versión de los textos legales: {EGO_CLUB_LEGAL_VERSION}. Los documentos completos se abren en el portal legal del ERP.
+                        </p>
                     </div>
 
                     {queued === false && (
