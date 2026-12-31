@@ -39,6 +39,9 @@ const LoyaltyDashboard: React.FC<LoyaltyDashboardProps> = ({
     const progressPercent = hasMembership && progress
         ? Math.min(100, Math.max(0, Number(progress.progressPercent ?? 0)))
         : 0;
+    const tierEarnUnits = tierCode
+        ? Number(config.loyalty?.tiers?.find((tier) => String(tier.id).toUpperCase() === tierCode)?.earnUnitsPer100 ?? 0)
+        : 0;
     const remainingSpend = nextTier
         ? `${config.currencySymbol || 'RD$'}${Number(nextTier.remainingSpend || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}`
         : '';
@@ -123,7 +126,13 @@ const LoyaltyDashboard: React.FC<LoyaltyDashboardProps> = ({
                     <div>
                         <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1">Tasa de Ganancia</p>
                         <p className="text-base font-bold text-gray-800">
-                            Ganas <span className="text-blue-600 font-extrabold">1 punto</span> por cada <span className="text-gray-500">{config.currencySymbol}100</span>
+                            {hasMembership && tierEarnUnits > 0 ? (
+                                <>
+                                    Ganas <span className="text-blue-600 font-extrabold">{tierEarnUnits} EgoCash</span> por cada <span className="text-gray-500">{config.currencySymbol}100</span> elegibles
+                                </>
+                            ) : (
+                                <span className="text-gray-500">{hasMembership ? 'Tasa no disponible' : 'Sin membresía EGO Club'}</span>
+                            )}
                         </p>
                     </div>
                 </div>
