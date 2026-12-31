@@ -115,6 +115,11 @@ const EGO_CLUB_NAMESPACE = 'd2c5f5b0-7d59-4b9a-9b2e-5f0a8e1c4c11';
 
 export type LoyaltyConsentType = 'TERMS' | 'PRIVACY' | LoyaltyMarketingChannel;
 
+/** Una versión de trabajo nunca puede viajar como consentimiento legal válido. */
+export const isLegalTextVersionPublished = (version: string = EGO_CLUB_LEGAL_VERSION): boolean => (
+    !/^PLACEHOLDER/i.test(String(version || '').trim())
+);
+
 export interface LoyaltyConsent {
     type: LoyaltyConsentType;
     granted: boolean;
@@ -239,6 +244,9 @@ export const validateEnrollInput = (input: LoyaltyEnrollInput): EnrollValidation
     const grantOf = (type: LoyaltyConsentType) => input.consents.some(c => c.type === type && c.granted);
     if (!grantOf('TERMS') || !grantOf('PRIVACY')) {
         errors.consents = 'Debes aceptar los términos y la política de privacidad';
+    }
+    if (!isLegalTextVersionPublished()) {
+        errors.consents = 'Los textos legales del programa aún no están publicados. No se puede completar el alta.';
     }
 
     return { valid: Object.keys(errors).length === 0, errors };

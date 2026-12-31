@@ -7,7 +7,7 @@ import {
     EGO_CLUB_PRIVACY,
     EGO_CLUB_TERMS,
 } from '../constants/egoClubLegal';
-import { buildEnrollPayload } from '../services/loyalty/LoyaltyService';
+import { buildEnrollPayload, isLegalTextVersionPublished } from '../services/loyalty/LoyaltyService';
 
 test('EGO-01: los textos legales del POS son la versión aprobada y sin marcadores', () => {
     assert.equal(EGO_CLUB_LEGAL_VERSION, '2026-11-01');
@@ -33,6 +33,9 @@ test('EGO-01: los textos legales del POS son la versión aprobada y sin marcador
 });
 
 test('EGO-01: cada consentimiento del alta guarda la versión legal vigente', () => {
+    assert.equal(isLegalTextVersionPublished(), true);
+    assert.equal(isLegalTextVersionPublished('PLACEHOLDER-2026-01'), false);
+
     const payload = buildEnrollPayload({
         nombre: 'Ana Pérez',
         cedula: '40212345678',
