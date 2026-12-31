@@ -163,10 +163,10 @@ export const getMinRedemptionUnits = (config: BusinessConfig | null | undefined,
     const tierMin = Number.isFinite(fromTier) && fromTier > 0 ? fromTier : 0;
     const globalMin = Number.isFinite(global) && global > 0 ? global : 0;
 
-    // El ERP valida ambos umbrales y es la autoridad: si exige 1250 globales,
-    // no sirve mostrar 10 porque el nivel los tenga más bajos. Se aplica el
-    // mayor para que la caja bloquee antes de llamar al servidor.
-    return Math.max(tierMin, globalMin);
+    // D1: manda el mínimo del nivel del socio; el global es el respaldo cuando
+    // el ERP no publica un mínimo para ese nivel. Es un umbral de saldo, no un
+    // monto mínimo por operación.
+    return tierMin > 0 ? tierMin : globalMin;
 };
 
 export interface RedemptionBounds {
