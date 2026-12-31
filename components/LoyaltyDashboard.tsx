@@ -135,7 +135,7 @@ const LoyaltyDashboard: React.FC<LoyaltyDashboardProps> = ({
                     <div>
                         <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1">Vencimiento</p>
                         <p className="text-base font-bold text-gray-800">
-                            Los puntos vencen el <span className="text-orange-600 font-extrabold">31 de diciembre</span>
+                            El saldo EgoCash <span className="text-emerald-600 font-extrabold">no tiene vencimiento</span>
                         </p>
                     </div>
                 </div>
