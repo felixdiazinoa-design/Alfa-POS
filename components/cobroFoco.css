@@ -155,7 +155,7 @@
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-  padding: 8px 10px 10px;
+  padding: 8px 10px 12px;
   background: #f3f7f6;
   border-left: 0;
   box-shadow: none;
@@ -251,7 +251,33 @@
   background: transparent;
 }
 .pos-c-checkout-col .supermarket-checkout-buttons { margin-top: 0; }
-.pos-c-checkout-col .supermarket-footer-summary .supermarket-payable { font-size: clamp(1.6rem, 2.4vw, 2.25rem); }
+.pos-c-checkout-col .supermarket-footer-summary .supermarket-payable { font-size: clamp(2.1rem, 3.2vw, 2.75rem); }
+.pos-c-checkout-col .supermarket-footer-summary dl dd { font-size: 15px; line-height: 1.15; }
+.pos-c-checkout-col .supermarket-footer-summary > div:first-child > * + * { margin-left: 8px; }
+.pos-c-checkout-col .supermarket-fiscal-badge.is-prominent {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid #cfe3ad;
+  border-radius: 8px;
+  background: #f1f8e4;
+  color: #4d6a13;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+}
+.pos-c-checkout-col .supermarket-fiscal-badge.is-prominent .supermarket-fiscal-prefix {
+  margin-left: 4px;
+  font-size: 8px;
+  font-weight: 700;
+  color: #789442;
+  letter-spacing: 0.05em;
+}
+.pos-c-checkout-col .supermarket-fiscal-badge.is-prominent .supermarket-fiscal-code {
+  margin-left: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #3f5a0c;
+}
 .pos-c-pay-section { display: flex; flex-direction: column; gap: 7px; }
 .pos-c-pay-label, .pos-c-options-label {
   display: block;

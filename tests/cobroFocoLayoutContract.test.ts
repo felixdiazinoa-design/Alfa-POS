@@ -30,7 +30,9 @@ test('Cobro en foco coloca cliente y opciones en el rail y deja el ticket a todo
   assert.doesNotMatch(posInterface, /checkoutPaymentMethods|preferredPaymentMethodType|pos-c-pay-section/);
   assert.doesNotMatch(posInterface, /Método de pago/);
   assert.match(summary, /hideStatus\?: boolean/);
+  assert.match(summary, /fiscalBadgeStyle\?: 'compact' \| 'prominent'/);
   assert.match(posInterface, /hideStatus=\{useCobroFocoLayout\}/);
+  assert.match(posInterface, /fiscalBadgeStyle=\{useCobroFocoLayout \? 'prominent' : 'compact'\}/);
 });
 
 test('el ticket conserva la variante compacta disponible para otros contextos', () => {

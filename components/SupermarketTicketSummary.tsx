@@ -18,9 +18,11 @@ interface Props {
   onOpenSync?: () => void;
   /** Oculta el pie de conexión cuando el estado ya se muestra en el rail de venta. */
   hideStatus?: boolean;
+  /** En la barra de cobro el comprobante se muestra como etiqueta junto a las unidades. */
+  fiscalBadgeStyle?: 'compact' | 'prominent';
 }
 
-export default function SupermarketTicketSummary({ symbol, subtotal, discount, tax, total, units, points, pendingSync = 0, erpReachable, fiscalLabel, onOpenSync, hideStatus = false }: Props) {
+export default function SupermarketTicketSummary({ symbol, subtotal, discount, tax, total, units, points, pendingSync = 0, erpReachable, fiscalLabel, onOpenSync, hideStatus = false, fiscalBadgeStyle = 'compact' }: Props) {
   // Estado de conexión real del WebView: verde en línea, ámbar/rojo sin red.
   const [isOnline, setIsOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false));
   useEffect(() => {
@@ -47,11 +49,16 @@ export default function SupermarketTicketSummary({ symbol, subtotal, discount, t
           sin desplazar las unidades, que se quedan donde estaban. */}
       {fiscalLabel && (
         <span
-          className="ml-auto inline-flex h-6 items-center gap-1 rounded-md bg-[#F5FBEA] px-1.5 text-[9px] font-black uppercase tracking-wide text-[#5B7A18]"
+          className={`supermarket-fiscal-badge${fiscalBadgeStyle === 'prominent' ? ' is-prominent' : ' ml-auto'} inline-flex h-6 items-center gap-1 rounded-md bg-[#F5FBEA] px-1.5 text-[9px] font-black uppercase tracking-wide text-[#5B7A18]`}
           title="Comprobante fiscal del ticket"
         >
           <span className="text-[10px]">▤</span>
-          {fiscalLabel}
+          {fiscalBadgeStyle === 'prominent' ? (
+            <>
+              <span className="supermarket-fiscal-prefix">Comprobante</span>
+              <span className="supermarket-fiscal-code">{fiscalLabel}</span>
+            </>
+          ) : fiscalLabel}
         </span>
       )}
     </div>

@@ -9466,7 +9466,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   </div >
                </>
             )}
-            <div ref={cartEndRef} />
+            <div ref={cartEndRef} style={useCobroFocoLayout ? { display: 'none' } : undefined} />
 
             {activeRecoveredReservation && (
                <div className="mx-4 mb-3 p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800">
@@ -9529,6 +9529,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            fiscalLabel={isOrderTakerMode || isFiscalModeDisabled ? null : fiscalStatus.type}
                            onOpenSync={() => setShowLoyaltySyncPanel(true)}
                            hideStatus={useCobroFocoLayout}
+                           fiscalBadgeStyle={useCobroFocoLayout ? 'prominent' : 'compact'}
                         />
                         <div className="supermarket-checkout">
                            {!useCobroFocoLayout && (
