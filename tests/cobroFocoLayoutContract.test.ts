@@ -24,6 +24,14 @@ test('Cobro en foco coloca cliente y opciones en el rail y deja el ticket a todo
   assert.ok(rail.indexOf('pos-c-rail-user') < rail.indexOf('pos-c-client'));
   assert.ok(rail.indexOf('pos-c-client') < rail.indexOf('pos-c-rail-actions'));
   assert.ok(rail.indexOf('pos-c-rail-actions') < rail.indexOf('pos-c-rail-options'));
+  assert.doesNotMatch(rail, /pos-c-rail-bottom/, 'el estado de conexión ya no vive dentro del rail');
+  assert.match(posInterface, /pos-c-rail-bottom pos-c-checkout-status/);
+  assert.ok(
+    posInterface.indexOf('supermarket-checkout-buttons') < posInterface.indexOf('pos-c-rail-bottom pos-c-checkout-status'),
+    'el estado de conexión debe quedar debajo de Salir/COBRAR',
+  );
+  assert.match(posInterface, /className="pos-c-client-meta-label">Vendedor</);
+  assert.match(posInterface, /className="pos-c-client-vendor"/);
   assert.doesNotMatch(posInterface, /Progreso del cobro/i);
   assert.doesNotMatch(posInterface, /PASO 3 DE 3/i);
   assert.match(posInterface, /ELIMINAR TICKET/);

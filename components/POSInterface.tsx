@@ -7964,7 +7964,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            )}
                         </div>
                         <div className="pos-c-client-meta">
-                           <span>Vendedor · <b>{ticketSellerLabel || 'Sin asignar'}</b></span>
+                           <span className="pos-c-client-meta-label">Vendedor</span>
+                           <b className="pos-c-client-vendor">{ticketSellerLabel || 'Sin asignar'}</b>
                            {isDelinquent && <span className="pos-c-client-warning">Crédito bloqueado</span>}
                         </div>
                         <div className="pos-c-client-actions">
@@ -8083,13 +8084,6 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      <Trash2 size={20} strokeWidth={2.3} aria-hidden="true" />
                      <span>ELIMINAR TICKET</span>
                   </button>
-               </div>
-               <div className="pos-c-rail-bottom">
-                  <div className="pos-c-rail-bottom-row">
-                     <span className="pos-c-online"><span className="pos-c-online-dot" />{typeof navigator === 'undefined' || navigator.onLine !== false ? 'EN LÍNEA' : 'SIN CONEXIÓN'}</span>
-                     <span className="pos-c-rail-bottom-meta">{syncState.pendingCount > 0 ? `${syncState.pendingCount} pendientes` : '0 pendientes'}</span>
-                  </div>
-                  <span className="pos-c-rail-bottom-meta">Jornada abierta</span>
                </div>
             </aside>
          )}
@@ -9578,6 +9572,20 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                                  <ArrowRight size={24} />
                               </button>
                            </div>
+                           {useCobroFocoLayout && (
+                              <div className="pos-c-rail-bottom pos-c-checkout-status">
+                                 <div className="pos-c-rail-bottom-row">
+                                    <span className="pos-c-online">
+                                       <span className="pos-c-online-dot" />
+                                       {typeof navigator === 'undefined' || navigator.onLine !== false ? 'EN LÍNEA' : 'SIN CONEXIÓN'}
+                                    </span>
+                                    <span className="pos-c-rail-bottom-meta">
+                                       {syncState.pendingCount > 0 ? `${syncState.pendingCount} pendientes` : '0 pendientes'}
+                                    </span>
+                                 </div>
+                                 <span className="pos-c-rail-bottom-meta">Jornada abierta</span>
+                              </div>
+                           )}
                         </div>
 
                      </>
