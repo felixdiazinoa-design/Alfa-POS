@@ -9116,7 +9116,6 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      <div className="pos-c-ticket-head">
                         <div className="pos-c-ticket-title-row">
                            <span className="pos-c-ticket-title">Ticket</span>
-                           <span className="pos-c-ticket-count">{cartQuantity} {cartQuantity === 1 ? 'artículo' : 'artículos'}</span>
                         </div>
                         <div className="pos-c-ticket-head-right">
                            <span className="pos-c-ticket-context"><Building2 size={13} strokeWidth={2.2} /> {serviceTypeLabel}</span>
