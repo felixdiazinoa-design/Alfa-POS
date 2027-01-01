@@ -23,7 +23,7 @@ import {
     type ProcessOutboxResult,
     type SendOutcome,
 } from '../../utils/loyaltyOutbox';
-import type { LoyaltyMarketingChannel } from '../../constants/egoClubLegal';
+import { EGO_CLUB_LEGAL_VERSION, type LoyaltyMarketingChannel } from '../../constants/egoClubLegal';
 
 /** Se reexporta para que la UI consuma todo el contrato desde un solo módulo. */
 export type { LoyaltyMarketingChannel };
@@ -114,6 +114,11 @@ const classifyLoyaltyFailure = (
 const EGO_CLUB_NAMESPACE = 'd2c5f5b0-7d59-4b9a-9b2e-5f0a8e1c4c11';
 
 export type LoyaltyConsentType = 'TERMS' | 'PRIVACY' | LoyaltyMarketingChannel;
+
+/** Una versión de trabajo nunca puede viajar como consentimiento legal válido. */
+export const isLegalTextVersionPublished = (version: string = EGO_CLUB_LEGAL_VERSION): boolean => (
+    !/^PLACEHOLDER/i.test(String(version || '').trim())
+);
 
 export interface LoyaltyConsent {
     type: LoyaltyConsentType;
@@ -240,6 +245,9 @@ export const validateEnrollInput = (input: LoyaltyEnrollInput): EnrollValidation
     if (!grantOf('TERMS') || !grantOf('PRIVACY')) {
         errors.consents = 'Debes aceptar los términos y la política de privacidad';
     }
+    if (!isLegalTextVersionPublished()) {
+        errors.consents = 'Los textos legales del programa aún no están publicados. No se puede completar el alta.';
+    }
 
     return { valid: Object.keys(errors).length === 0, errors };
 };
@@ -252,7 +260,11 @@ export const buildEnrollPayload = (input: LoyaltyEnrollInput): Record<string, un
     email: String(input.email || '').trim().toLowerCase(),
     birth_date: String(input.birthDate || '').trim(),
     registration_store_id: String(input.registrationStoreId || '').trim(),
-    consents: input.consents.map(consent => ({ type: consent.type, granted: Boolean(consent.granted) })),
+    consents: input.consents.map(consent => ({
+        type: consent.type,
+        granted: Boolean(consent.granted),
+        version: EGO_CLUB_LEGAL_VERSION,
+    })),
 });
 
 /**
