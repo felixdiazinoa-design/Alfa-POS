@@ -217,37 +217,38 @@
 .pos-c-retail > .pos-ticket-footer.pos-c-checkout-col {
   grid-column: 1;
   grid-row: 3;
+  width: 100%;
   min-width: 0; min-height: 0;
   height: auto;
   display: flex !important;
   flex-direction: row;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   gap: 0;
-  padding: 0 !important;
+  padding: 14px 18px !important;
   overflow: visible;
+  border: 1px solid #e2ecea;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgba(15, 63, 58, 0.06);
+}
+.pos-c-checkout-col > .supermarket-footer-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
-  box-shadow: none;
-}
-.pos-c-checkout-col > .supermarket-checkout { margin-left: 14px; }
-.pos-c-checkout-col > .supermarket-footer-summary {
-  flex: 0 1 520px;
-  min-width: 0;
-  padding: 14px;
-  border: 1px solid #e2ecea;
-  border-radius: 20px;
-  background: #ffffff;
 }
 .pos-c-checkout-col > .supermarket-checkout {
-  flex: 0 0 280px;
+  flex: 0 0 320px;
+  margin-left: 20px;
   min-height: 0;
   gap: 0;
-  padding: 12px;
-  border: 1px solid #e2ecea;
-  border-radius: 20px;
-  background: #ffffff;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 .pos-c-checkout-col .supermarket-checkout-buttons { margin-top: 0; }
 .pos-c-checkout-col .supermarket-footer-summary .supermarket-payable { font-size: clamp(1.6rem, 2.4vw, 2.25rem); }
