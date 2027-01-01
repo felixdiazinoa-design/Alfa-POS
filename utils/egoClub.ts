@@ -84,30 +84,17 @@ export const getTierBadgeClass = (tier: unknown): string => {
 export const mapCustomerFromErp = (raw: any): Customer => {
     if (!raw || typeof raw !== 'object') return raw as Customer;
 
-    // La proyección de lealtad puede venir anidada en `metadata` (el ERP del
-    // grupo guarda ahí loyaltyPoints / loyaltyBalance / loyaltyCards[]).
-    const meta = raw.metadata && typeof raw.metadata === 'object' ? raw.metadata : {};
-    const metaCard = Array.isArray(meta.loyaltyCards) && meta.loyaltyCards.length > 0
-        ? meta.loyaltyCards[0]
-        : null;
-
+    // El nivel y el saldo sólo vienen de la proyección de erp_loyalty_members que
+    // envía el ERP. `metadata.customerTier` es clasificación comercial y no puede
+    // convertirse aquí en nivel EGO Club; el foco anterior la usaba como respaldo.
     const rawTier = raw.tier
         ?? raw.loyalty_tier
-        ?? raw.membership_tier
-        ?? meta.customerTier
-        ?? meta.loyalty_tier
-        ?? meta.tier;
+        ?? raw.membership_tier;
     const tier = normalizeTier(rawTier);
 
     const rawPoints = raw.loyaltyPoints
         ?? raw.loyalty_points
-        ?? raw.points_balance
-        ?? meta.loyaltyPoints
-        ?? meta.loyalty_points
-        ?? meta.loyaltyBalance
-        ?? meta.points_balance
-        ?? metaCard?.pointsBalance
-        ?? metaCard?.points_balance;
+        ?? raw.points_balance;
     const loyaltyPoints = Number.isFinite(Number(rawPoints)) ? Number(rawPoints) : undefined;
 
     // Se descartan las variantes crudas para que un tier/nivel inválido no se cuele en el
@@ -163,10 +150,10 @@ export const getMinRedemptionUnits = (config: BusinessConfig | null | undefined,
     const tierMin = Number.isFinite(fromTier) && fromTier > 0 ? fromTier : 0;
     const globalMin = Number.isFinite(global) && global > 0 ? global : 0;
 
-    // El ERP valida ambos umbrales y es la autoridad: si exige 1250 globales,
-    // no sirve mostrar 10 porque el nivel los tenga más bajos. Se aplica el
-    // mayor para que la caja bloquee antes de llamar al servidor.
-    return Math.max(tierMin, globalMin);
+    // D1: manda el mínimo del nivel del socio; el global es el respaldo cuando
+    // el ERP no publica un mínimo para ese nivel. Es un umbral de saldo, no un
+    // monto mínimo por operación.
+    return tierMin > 0 ? tierMin : globalMin;
 };
 
 export interface RedemptionBounds {

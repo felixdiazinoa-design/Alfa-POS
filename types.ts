@@ -1241,6 +1241,25 @@ export interface LoyaltyConfig {
   tiers?: LoyaltyTier[];
 }
 
+/** Siguiente nivel EGO Club, expresado en gasto elegible (RD$). */
+export interface LoyaltyNextTier {
+  tier: string;
+  name: string;
+  spendThreshold: number;
+  remainingSpend: number;
+}
+
+/** Progreso de nivel resuelto por el ERP; el POS sólo lo presenta. */
+export interface LoyaltyTierProgress {
+  tier: string;
+  tierName: string;
+  eligibleSpend: number;
+  spendThreshold: number;
+  nextTier: LoyaltyNextTier | null;
+  progressPercent: number | null;
+  isMaxTier: boolean;
+}
+
 /** Canje de puntos aplicado a un ticket. El saldo siempre lo dicta el ERP. */
 export interface LoyaltyRedemption {
   /** Clave idempotente del canje en el POS. */
@@ -1450,6 +1469,7 @@ export interface Customer {
   address?: string;
   notes?: string;
   loyaltyPoints?: number;
+  loyaltyProgress?: LoyaltyTierProgress | null;
   creditLimit?: number;
   currentDebt?: number;
   tier?: string;

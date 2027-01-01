@@ -4,6 +4,7 @@ import {
     Medal, Star, Zap, Crown
 } from 'lucide-react';
 import { BusinessConfig } from '../types';
+import { getTierLabel, normalizeTier } from '../utils/egoClub';
 
 interface LoyaltyDashboardProps {
     customer: any;
@@ -27,29 +28,23 @@ const LoyaltyDashboard: React.FC<LoyaltyDashboardProps> = ({
         );
     }
 
-    const defaultLoyaltyTiers = [
-        { id: 'bronze', name: 'BRONZE', minPoints: 0 },
-        { id: 'silver', name: 'SILVER', minPoints: 500 },
-        { id: 'gold', name: 'GOLD', minPoints: 1500 },
-        { id: 'platinum', name: 'PLATINUM', minPoints: 3000 }
-    ];
-    const loyaltyTiers = Array.isArray(config.loyalty?.tiers) && config.loyalty.tiers.length > 0
-        ? config.loyalty.tiers
-        : defaultLoyaltyTiers;
-    // `minPoints` es opcional en el snapshot del ERP (EGO Club deriva el nivel del gasto).
-    const minPointsOf = (tier: { minPoints?: number }) => tier.minPoints ?? 0;
-
-    const currentPoints = customer.loyaltyPoints || 0;
-    const currentTierIdx = [...loyaltyTiers].findIndex(t => currentPoints < minPointsOf(t)) === -1
-        ? loyaltyTiers.length - 1
-        : Math.max(0, [...loyaltyTiers].findIndex(t => currentPoints < minPointsOf(t)) - 1);
-
-    const currentTier = loyaltyTiers[currentTierIdx] || defaultLoyaltyTiers[0];
-    const nextTier = loyaltyTiers[currentTierIdx + 1];
-
-    const progressPercent = nextTier
-        ? Math.min(100, Math.max(0, ((currentPoints - minPointsOf(currentTier)) / (minPointsOf(nextTier) - minPointsOf(currentTier) || 1)) * 100))
-        : 100;
+    const currentPoints = Number(customer.loyaltyPoints || 0);
+    const tierCode = normalizeTier(customer.tier);
+    const hasMembership = Boolean(tierCode);
+    const progress = customer.loyaltyProgress || null;
+    const nextTier = hasMembership ? progress?.nextTier || null : null;
+    const tierLabel = hasMembership
+        ? (progress?.tierName || getTierLabel(config, tierCode) || String(tierCode))
+        : 'Sin membresía';
+    const progressPercent = hasMembership && progress
+        ? Math.min(100, Math.max(0, Number(progress.progressPercent ?? 0)))
+        : 0;
+    const tierEarnUnits = tierCode
+        ? Number(config.loyalty?.tiers?.find((tier) => String(tier.id).toUpperCase() === tierCode)?.earnUnitsPer100 ?? 0)
+        : 0;
+    const remainingSpend = nextTier
+        ? `${config.currencySymbol || 'RD$'}${Number(nextTier.remainingSpend || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}`
+        : '';
 
     return (
         <div className="space-y-10 animate-in fade-in slide-in-from-bottom-2 duration-700 max-w-6xl mx-auto px-6 py-4 flex flex-col items-center">
@@ -75,41 +70,49 @@ const LoyaltyDashboard: React.FC<LoyaltyDashboardProps> = ({
 
                         {/* Badge de Rango (Pill Style) */}
                         <div className="bg-white/10 backdrop-blur-sm border border-white/30 px-6 py-2 rounded-full flex items-center gap-3 shadow-sm self-end md:self-start">
-                            {currentTier.id === 'gold' || currentTier.id === 'platinum' ? (
+                            {tierCode === 'GOLD' || tierCode === 'BLACK' ? (
                                 <Crown size={20} className="text-yellow-400 fill-yellow-400/20" />
                             ) : (
                                 <Medal size={20} className="text-yellow-400 fill-yellow-400/20" />
                             )}
-                            <span className="text-xs font-black uppercase tracking-widest whitespace-nowrap">RANGO: {customer.tier || currentTier.name}</span>
+                            <span className="text-xs font-black uppercase tracking-widest whitespace-nowrap">NIVEL: {tierLabel}</span>
                         </div>
                     </div>
 
                     {/* 2. BARRA DE PROGRESO MINIMALISTA (Estilizada) */}
                     <div className="space-y-4 max-w-3xl mx-auto md:mx-0">
-                        <div className="flex justify-between items-end text-[11px] font-black uppercase tracking-widest mb-1 text-white/90">
-                            <span className="opacity-70">{currentTier.name}</span>
-                            {nextTier && <span>SIGUIENTE: {nextTier.name}</span>}
-                        </div>
+                        {!hasMembership ? (
+                            <p className="text-xs font-bold text-white/80">Este cliente no pertenece a EGO Club.</p>
+                        ) : !progress ? (
+                            <p className="text-xs font-bold text-white/80">Progreso de nivel no disponible en este momento.</p>
+                        ) : (
+                            <>
+                                <div className="flex justify-between items-end text-[11px] font-black uppercase tracking-widest mb-1 text-white/90">
+                                    <span className="opacity-70">{tierLabel}</span>
+                                    {nextTier ? <span>SIGUIENTE: {nextTier.name}</span> : <span>NIVEL MÁXIMO</span>}
+                                </div>
 
-                        {/* Línea de progreso estilizada */}
-                        <div className="relative h-1.5 w-full bg-blue-900/30 rounded-full overflow-hidden">
-                            <div
-                                className="h-full bg-yellow-400 shadow-[0_0_12px_rgba(253,224,71,0.5)] transition-all duration-1000 ease-out"
-                                style={{ width: `${progressPercent}%` }}
-                            ></div>
-                        </div>
+                                {/* Línea de progreso estilizada */}
+                                <div className="relative h-1.5 w-full bg-blue-900/30 rounded-full overflow-hidden">
+                                    <div
+                                        className="h-full bg-yellow-400 shadow-[0_0_12px_rgba(253,224,71,0.5)] transition-all duration-1000 ease-out"
+                                        style={{ width: `${progressPercent}%` }}
+                                    ></div>
+                                </div>
 
-                        <div className="flex justify-center md:justify-start">
-                            {nextTier ? (
-                                <p className="text-[12px] font-bold text-white/90 bg-blue-400/20 px-4 py-1.5 rounded-full inline-block">
-                                    Faltan <span className="text-yellow-300 font-black">{(minPointsOf(nextTier) - currentPoints).toLocaleString()}</span> puntos para alcanzar el nivel <span className="text-yellow-300">{nextTier.name}</span>
-                                </p>
-                            ) : (
-                                <p className="text-yellow-300 font-black flex items-center gap-2 text-xs uppercase tracking-widest">
-                                    <Star size={14} className="fill-yellow-300" /> ¡FELICIDADES! NIVEL MÁXIMO ALCANZADO
-                                </p>
-                            )}
-                        </div>
+                                <div className="flex justify-center md:justify-start">
+                                    {nextTier ? (
+                                        <p className="text-[12px] font-bold text-white/90 bg-blue-400/20 px-4 py-1.5 rounded-full inline-block">
+                                            Faltan <span className="text-yellow-300 font-black">{remainingSpend}</span> de gasto para alcanzar el nivel <span className="text-yellow-300">{nextTier.name}</span>
+                                        </p>
+                                    ) : (
+                                        <p className="text-yellow-300 font-black flex items-center gap-2 text-xs uppercase tracking-widest">
+                                            <Star size={14} className="fill-yellow-300" /> ¡FELICIDADES! NIVEL MÁXIMO ALCANZADO
+                                        </p>
+                                    )}
+                                </div>
+                            </>
+                        )}
                     </div>
                 </div>
             </div>
@@ -123,7 +126,13 @@ const LoyaltyDashboard: React.FC<LoyaltyDashboardProps> = ({
                     <div>
                         <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1">Tasa de Ganancia</p>
                         <p className="text-base font-bold text-gray-800">
-                            Ganas <span className="text-blue-600 font-extrabold">1 punto</span> por cada <span className="text-gray-500">{config.currencySymbol}100</span>
+                            {hasMembership && tierEarnUnits > 0 ? (
+                                <>
+                                    Ganas <span className="text-blue-600 font-extrabold">{tierEarnUnits} EgoCash</span> por cada <span className="text-gray-500">{config.currencySymbol}100</span> elegibles
+                                </>
+                            ) : (
+                                <span className="text-gray-500">{hasMembership ? 'Tasa no disponible' : 'Sin membresía EGO Club'}</span>
+                            )}
                         </p>
                     </div>
                 </div>
@@ -135,7 +144,7 @@ const LoyaltyDashboard: React.FC<LoyaltyDashboardProps> = ({
                     <div>
                         <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1">Vencimiento</p>
                         <p className="text-base font-bold text-gray-800">
-                            Los puntos vencen el <span className="text-orange-600 font-extrabold">31 de diciembre</span>
+                            El saldo EgoCash <span className="text-emerald-600 font-extrabold">no tiene vencimiento</span>
                         </p>
                     </div>
                 </div>
