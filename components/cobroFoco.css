@@ -94,7 +94,7 @@
   background: #f97316; color: #ffffff;
   font-size: 9px; line-height: 1; font-weight: 800;
 }
-.pos-c-rail-other { min-height: 0; }
+.pos-c-rail-other { margin-top: 8px; min-height: 0; }
 .pos-c-rail-other > div {
   max-height: none !important;
   overflow: visible !important;
@@ -109,14 +109,16 @@
 .pos-c-rail-bottom {
   margin-top: auto;
   display: flex; flex-direction: column; gap: 7px;
-  padding: 10px 11px;
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.05);
+  padding: 14px 13px;
+  border: 1px solid rgba(123, 227, 192, 0.24);
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.07);
 }
 .pos-c-rail-bottom-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.pos-c-online { display: inline-flex; align-items: center; gap: 6px; font-size: 8px; line-height: 1; font-weight: 800; letter-spacing: 0.05em; color: #7be3c0; }
-.pos-c-rail-bottom-meta { font-size: 8px; line-height: 1.25; font-weight: 600; color: #a9c9c4; }
+.pos-c-online { display: inline-flex; align-items: center; gap: 7px; font-size: 10px; line-height: 1; font-weight: 800; letter-spacing: 0.06em; color: #8ff0cf; }
+.pos-c-online .pos-c-online-dot { width: 9px; height: 9px; flex: 0 0 9px; }
+.pos-c-rail-bottom-row .pos-c-rail-bottom-meta { font-size: 10px; font-weight: 700; color: #d7e9e6; }
+.pos-c-rail-bottom > .pos-c-rail-bottom-meta { font-size: 9px; line-height: 1.4; font-weight: 600; color: #b7d4cf; }
 
 /* Layout principal */
 .clic-pos-device-shell .pos-c-retail {
@@ -246,6 +248,8 @@
 .pos-c-pay-orange { background: #f97316; }
 .pos-c-pay-violet { background: #7c3aed; }
 .pos-c-pay-slate { background: #475569; }
+.pos-c-pay-danger { background: #e11d48; }
+.pos-c-pay-tile.is-disabled { opacity: 0.38; cursor: not-allowed; }
 .pos-c-pay-tile > span:not(.pos-c-pay-check) { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pos-c-pay-tile.is-selected { outline: 3px solid #b8e6dc; outline-offset: 2px; }
 .pos-c-pay-check {

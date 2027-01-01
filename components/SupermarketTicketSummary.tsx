@@ -16,9 +16,11 @@ interface Props {
   fiscalLabel?: string | null;
   /** Abre el detalle de envíos al tocar el chip de estado. */
   onOpenSync?: () => void;
+  /** Oculta el pie de conexión cuando el estado ya se muestra en el rail de venta. */
+  hideStatus?: boolean;
 }
 
-export default function SupermarketTicketSummary({ symbol, subtotal, discount, tax, total, units, points, pendingSync = 0, erpReachable, fiscalLabel, onOpenSync }: Props) {
+export default function SupermarketTicketSummary({ symbol, subtotal, discount, tax, total, units, points, pendingSync = 0, erpReachable, fiscalLabel, onOpenSync, hideStatus = false }: Props) {
   // Estado de conexión real del WebView: verde en línea, ámbar/rojo sin red.
   const [isOnline, setIsOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false));
   useEffect(() => {
@@ -90,7 +92,7 @@ export default function SupermarketTicketSummary({ symbol, subtotal, discount, t
       <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">Total a pagar</p>
       <p className="supermarket-payable font-black text-slate-900 tabular-nums mt-1">{money(total)}</p>
       {/* Estado de conexión al pie del recuadro, en la esquina inferior derecha. */}
-      <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
+      {!hideStatus && <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
         <button
           type="button"
           onClick={onOpenSync}
@@ -118,7 +120,7 @@ export default function SupermarketTicketSummary({ symbol, subtotal, discount, t
         >
           {pendingSync} pendiente{pendingSync === 1 ? '' : 's'}
         </span>
-      </div>
+      </div>}
     </div>
   </section>;
 }

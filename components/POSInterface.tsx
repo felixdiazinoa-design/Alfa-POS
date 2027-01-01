@@ -7916,39 +7916,15 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
 
          {useCobroFocoLayout && (
             <aside className="pos-c-rail" aria-label="Cobro en foco">
-               <div className="pos-c-rail-brand">
-                  <div className="pos-c-rail-logo">A</div>
-                  <div className="pos-c-rail-brand-copy">
-                     <span className="pos-c-rail-brand-name">ALFA POS</span>
-                     <span className="pos-c-rail-brand-sub">VENTA</span>
-                  </div>
-               </div>
                <div className="pos-c-rail-user">
                   <div className="pos-c-rail-avatar">
-                     {currentUser.photo ? <img src={currentUser.photo} alt={currentUser.name} className="h-full w-full object-cover" /> : String(currentUser.name || 'C').charAt(0).toUpperCase()}
+                     {currentUser.photo ? <img src={currentUser.photo} alt={currentUser.name} className="h-full w-full object-cover" /> : <User size={18} strokeWidth={2.2} aria-hidden="true" />}
                   </div>
                   <div className="pos-c-rail-user-copy">
                      <span className="pos-c-rail-user-name">{currentUser.name}</span>
                      <span className="pos-c-rail-user-meta">Cajero · {terminalDisplayLabel}</span>
                   </div>
                   <span className="pos-c-online-dot" />
-               </div>
-               <div className="pos-c-rail-progress">
-                  <span className="pos-c-rail-label">Progreso del cobro</span>
-                  <div className={`pos-c-step ${processedCart.length > 0 ? 'done' : 'active'}`}>
-                     <span className="pos-c-step-dot">{processedCart.length > 0 ? <Check size={13} strokeWidth={2.8} /> : '1'}</span>
-                     <span className="pos-c-step-label">Ticket</span>
-                  </div>
-                  <div className="pos-c-step-line" />
-                  <div className={`pos-c-step ${selectedCustomer ? 'done' : processedCart.length > 0 ? 'active' : ''}`}>
-                     <span className="pos-c-step-dot">{selectedCustomer ? <Check size={13} strokeWidth={2.8} /> : '2'}</span>
-                     <span className="pos-c-step-label">Cliente</span>
-                  </div>
-                  <div className="pos-c-step-line" />
-                  <div className={`pos-c-step ${selectedCustomer && processedCart.length > 0 ? 'active' : ''}`}>
-                     <span className="pos-c-step-dot">3</span>
-                     <span className="pos-c-step-label">Cobro</span>
-                  </div>
                </div>
                <div className="pos-c-rail-actions">
                   <span className="pos-c-rail-label">Acciones</span>
@@ -8016,7 +7992,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      <span className="pos-c-online"><span className="pos-c-online-dot" />{typeof navigator === 'undefined' || navigator.onLine !== false ? 'EN LÍNEA' : 'SIN CONEXIÓN'}</span>
                      <span className="pos-c-rail-bottom-meta">{syncState.pendingCount > 0 ? `${syncState.pendingCount} pendientes` : '0 pendientes'}</span>
                   </div>
-                  <span className="pos-c-rail-bottom-meta">Jornada abierta · {!isFiscalModeDisabled && fiscalStatus.type ? fiscalStatus.type : 'Fiscal'} · {terminalDisplayLabel}</span>
+                  <span className="pos-c-rail-bottom-meta">Jornada abierta · {terminalDisplayLabel}</span>
                </div>
             </aside>
          )}
@@ -8683,17 +8659,6 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      </div>
                   )}
 
-                  {useCobroFocoLayout && (
-                     <div className="pos-c-status ml-auto flex shrink-0 items-center gap-1.5">
-                        <span className="pos-c-chip pos-c-chip-blue">{cartQuantity} {cartQuantity === 1 ? 'artículo' : 'artículos'}</span>
-                        <span className="pos-c-chip">{serviceTypeLabel}</span>
-                        {!isOrderTakerMode && !isFiscalModeDisabled && fiscalStatus.type && (
-                           <span className="pos-c-chip pos-c-chip-fiscal">{fiscalStatus.type}</span>
-                        )}
-                        <span className="pos-c-chip pos-c-chip-green"><span className="pos-c-chip-dot" />{typeof navigator === 'undefined' || navigator.onLine !== false ? 'EN LÍNEA' : 'OFFLINE'}</span>
-                     </div>
-                  )}
-
                   {!useCobroFocoLayout && (
                   <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
                      {cart.length > 0 && (
@@ -9058,18 +9023,6 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                         </div>
                         <div className="pos-c-ticket-head-right">
                            <span className="pos-c-ticket-context"><Building2 size={13} strokeWidth={2.2} /> {serviceTypeLabel}</span>
-                           {cart.length > 0 && (
-                              <button
-                                 type="button"
-                                 onClick={handleClearFreshCartItems}
-                                 disabled={!hasClearableFreshItems}
-                                 aria-label="Borrar artículos nuevos del ticket"
-                                 title={hasClearableFreshItems ? 'Borrar artículos nuevos' : 'No hay artículos nuevos para borrar'}
-                                 className="pos-c-ticket-trash"
-                              >
-                                 <Trash2 size={16} />
-                              </button>
-                           )}
                         </div>
                      </div>
                      <ProductTableSupermarket
@@ -9541,7 +9494,6 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                               </section>
                               <div className="pos-c-checkout-head">
                                  <span className="pos-c-checkout-title">Cobro</span>
-                                 <span className="pos-c-checkout-step">PASO 3 DE 3</span>
                               </div>
                            </>
                         )}
@@ -9574,6 +9526,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            erpReachable={erpReachable}
                            fiscalLabel={isOrderTakerMode || isFiscalModeDisabled ? null : fiscalStatus.type}
                            onOpenSync={() => setShowLoyaltySyncPanel(true)}
+                           hideStatus={useCobroFocoLayout}
                         />
                         <div className="supermarket-checkout">
                            {useCobroFocoLayout && checkoutPaymentMethods.length > 0 && (
@@ -9617,6 +9570,17 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                                           </button>
                                        );
                                     })}
+                                    <button
+                                       type="button"
+                                       onClick={handleClearFreshCartItems}
+                                       disabled={!hasClearableFreshItems}
+                                       className={`pos-c-pay-tile pos-c-pay-danger${!hasClearableFreshItems ? ' is-disabled' : ''}`}
+                                       title="Eliminar todos los artículos del ticket"
+                                       aria-label="Eliminar ticket y borrar todos los artículos"
+                                    >
+                                       <Trash2 size={22} strokeWidth={2.3} aria-hidden="true" />
+                                       <span>ELIMINAR TICKET</span>
+                                    </button>
                                  </div>
                               </div>
                            )}
