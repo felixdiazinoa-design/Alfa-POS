@@ -38,16 +38,14 @@ export type { LoyaltyMarketingChannel };
  * `postErpSyncJson`). Los endpoints `/api/settings/crm/loyalty/*` exigen RBAC
  * (`x-role-id`) y no se usan desde el POS a propósito.
  *
- * ⚠️ `enroll`, `redeem` y `apply-sale-document` **todavía no están publicados** en
- * Alfa-RMS (404 de ruta sync). Por eso todo el canal está detrás de la bandera
- * `ERP_SUPPORTS_LOYALTY_CHANNEL` (default `false`):
+ * El canal HTTP (`enroll`, `redeem`, `apply-sale-document`) está detrás de la bandera
+ * `ERP_SUPPORTS_LOYALTY_CHANNEL` (default `false`). Un 404 de ruta o un 403
+ * `LICENSE_EXCEEDED_INACTIVE` se tratan como capacidad ausente (no como excepción):
+ * se degrada y se registra en el diagnóstico.
  *
- * - `false`: no se llama ninguno de los tres; la UI degrada ("no disponible en esta
- *   caja") y la lealtad se sigue acumulando por el evento de venta en `/inbox`, que es
- *   donde el ERP la aplica.
- * - `true`: llamadas normales. Un 404 de ruta o un 403 `LICENSE_EXCEEDED_INACTIVE` se
- *   tratan como capacidad ausente (no como excepción): se degrada y se registra en el
- *   diagnóstico.
+ * EGO-11: el canje atómico no usa `/loyalty/redeem`. El POS envía `loyalty_points_used`
+ * en la venta y el ERP lo valida y aplica en el asiento. Ese flujo se controla con la
+ * bandera `VITE_ERP_SUPPORTS_ATOMIC_LOYALTY_REDEMPTION` (default `false`).
  */
 
 /** Ruta base del canal de lealtad (para el estado de capacidad). */
@@ -420,12 +418,12 @@ export interface RedeemResult {
 }
 
 /**
- * Canje de puntos en línea.
+ * Canje de puntos en línea (flujo heredado).
  *
- * No se encola a propósito: descontar dinero contra un saldo sin verificar no es
- * aceptable. Si el ERP falla o no responde, el POS **no** aplica el descuento y avisa al
- * cajero. El saldo que se muestra después es el del snapshot del ERP, nunca uno calculado
- * localmente.
+ * EGO-11 mueve el canje al asiento de la venta: el POS envía los puntos usados en la
+ * venta y el ERP los valida y aplica en el mismo movimiento. Esta función se conserva
+ * para las cajas que todavía no tienen la bandera del canje atómico y para el rollback.
+ * Si el ERP falla o no responde, el POS **no** aplica el descuento y avisa al cajero.
  *
  * Con `ERP_SUPPORTS_LOYALTY_CHANNEL=false` (default) la función ni siquiera llama al
  * ERP: devuelve un estado "no disponible en esta caja" que la UI muestra sin bloquear la
@@ -435,6 +433,10 @@ export const redeemPoints = async (params: {
     customerId: string;
     points: number;
     reason: string;
+    /** Clave idempotente estable de la caja para reintentos del mismo canje. */
+    clientRedemptionId?: string;
+    /** Total del ticket para que el ERP aplique el tope del 100 %. */
+    ticketAmount?: number;
 }): Promise<RedeemResult> => {
     const points = Math.floor(Number(params.points));
     if (!params.customerId) return { ok: false, error: 'Falta el cliente para canjear' };
@@ -453,6 +455,10 @@ export const redeemPoints = async (params: {
             customer_id: params.customerId,
             points,
             reason: params.reason,
+            ...(params.clientRedemptionId ? { client_redemption_id: params.clientRedemptionId } : {}),
+            ...(Number.isFinite(Number(params.ticketAmount))
+                ? { ticket_total: Number(params.ticketAmount) }
+                : {}),
         });
 
         if (response === null) {

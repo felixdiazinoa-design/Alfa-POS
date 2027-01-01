@@ -14,17 +14,49 @@
 
 const unavailableRoutes = new Set<string>();
 
-/** Bandera de build que habilita el canal de lealtad del ERP. */
-export const isErpLoyaltyChannelFlagEnabled = (): boolean => {
+const readBuildFlag = (name: string): boolean => {
     const env = ((import.meta as unknown as { env?: Record<string, string | undefined> }).env) || {};
     // En los scripts de verificación (tsx/Node) no existe `import.meta.env`: se lee también
     // de `process.env` para poder probar el camino en línea sin Vite.
     const raw = String(
-        env.VITE_ERP_SUPPORTS_LOYALTY_CHANNEL
-        ?? (typeof process !== 'undefined' ? process.env?.VITE_ERP_SUPPORTS_LOYALTY_CHANNEL : undefined)
+        env[name]
+        ?? (typeof process !== 'undefined' ? process.env?.[name] : undefined)
         ?? '',
     ).trim().toLowerCase();
     return raw === 'true' || raw === '1';
+};
+
+/** Bandera de build que habilita el canal de lealtad del ERP. */
+export const isErpLoyaltyChannelFlagEnabled = (): boolean => readBuildFlag('VITE_ERP_SUPPORTS_LOYALTY_CHANNEL');
+
+/**
+ * Bandera del canje atómico con el asiento de venta (EGO-11).
+ *
+ * Con la bandera activa el POS no llama a `/loyalty/redeem`: envía los puntos usados en
+ * la venta y el ERP los valida y aplica en el mismo movimiento. Se mantiene apagada por
+ * defecto hasta que el ERP con ese soporte esté desplegado.
+ */
+export const isErpAtomicLoyaltyRedemptionFlagEnabled = (): boolean => (
+    readBuildFlag('VITE_ERP_SUPPORTS_ATOMIC_LOYALTY_REDEMPTION')
+);
+
+/** Disponibilidad del canje atómico: requiere versión del ERP y conexión. */
+export const getAtomicLoyaltyRedemptionAvailability = (
+    online: boolean,
+): { enabled: boolean; reason: string | null } => {
+    if (!isErpAtomicLoyaltyRedemptionFlagEnabled()) {
+        return {
+            enabled: false,
+            reason: 'No disponible en esta caja: el canje atómico con la venta no está habilitado (VITE_ERP_SUPPORTS_ATOMIC_LOYALTY_REDEMPTION).',
+        };
+    }
+    if (!online) {
+        return {
+            enabled: false,
+            reason: 'Sin conexión: el canje se aplica al cobrar el ticket y requiere conexión con el ERP.',
+        };
+    }
+    return { enabled: true, reason: null };
 };
 
 export const markErpRouteAvailable = (route: string): void => {

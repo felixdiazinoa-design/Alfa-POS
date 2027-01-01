@@ -468,6 +468,9 @@ class TransactionService {
             settlement_change_currency_code: data.settlement_change_currency_code,
             walletDepositAmount: data.walletDepositAmount,
             walletPaymentAmount: data.walletPaymentAmount,
+            // EGO-11: el canje viaja con la venta y el ERP lo aplica en el asiento.
+            loyaltyRedemption: data.loyaltyRedemption,
+            loyaltyPointsUsed: data.loyaltyPointsUsed,
             serviceChargeAmount: data.serviceChargeAmount,
             serviceType: data.serviceType,
             serviceTaxPolicySnapshot: data.serviceTaxPolicySnapshot,

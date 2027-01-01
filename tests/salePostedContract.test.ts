@@ -108,6 +108,22 @@ test('summary construction is deterministic and reserved contract fields cannot 
     assert.equal(first.occurred_at, '2026-08-22T19:38:20.050Z');
 });
 
+test('EGO-11: usa los puntos del canje pendiente cuando la venta no repite el campo', () => {
+    const transaction = {
+        ...transactionFixture(),
+        loyaltyPointsUsed: undefined,
+        loyaltyRedemption: {
+            customerId: 'customer-1',
+            points: 4,
+            value: 4,
+            redeemRate: 1,
+            reason: 'Canje EGO Club',
+            redeemedAt: '2026-08-22T19:38:20.050Z',
+        },
+    };
+    assert.equal(buildSalePostedSummary(transaction).loyalty_points_used, 4);
+});
+
 test('rejects total, line-count, payment-count and settlement mismatches as non-retryable', () => {
     const transaction = transactionFixture();
     const payload = buildSalePostedPayload(transaction);
