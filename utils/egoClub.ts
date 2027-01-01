@@ -217,3 +217,30 @@ export const calculateRedemptionBounds = (params: {
 
     return { ...empty, max, canRedeem: true };
 };
+
+/**
+ * Canje que realmente cubre el ticket al cobrar.
+ *
+ * El POS no puede tener más canje que el importe pendiente del ticket ni más puntos que
+ * los que el socio tenía al confirmar el modal. Si el carrito cambia entre el modal y el
+ * cobro, se reduce el canje a puntos completos; la diferencia vuelve a quedar a favor del
+ * cliente. El ERP es quien confirma el saldo al asentar la venta.
+ */
+export const calculateAppliedRedemption = (params: {
+    redemption: { customerId?: string; points?: number; redeemRate?: number } | null | undefined;
+    customerId?: string | null;
+    amountBeforeRedemption: number;
+}): { points: number; value: number } => {
+    const redemption = params.redemption;
+    const rate = Math.max(0, Number(redemption?.redeemRate) || 0);
+    if (!redemption || !params.customerId || redemption.customerId !== params.customerId || rate <= 0) {
+        return { points: 0, value: 0 };
+    }
+    const points = Math.max(0, Math.floor(Number(redemption.points) || 0));
+    const amount = Math.max(0, Number(params.amountBeforeRedemption) || 0);
+    const appliedPoints = Math.min(points, Math.floor(amount / rate));
+    return {
+        points: appliedPoints,
+        value: Math.round(appliedPoints * rate * 100) / 100,
+    };
+};

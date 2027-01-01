@@ -29,7 +29,12 @@ import {
 import { hasProductPromotion } from '../utils/promotionEngine';
 import { getDefaultFiscalProvider, getEffectiveFiscalComplianceConfig, getFiscalReserveAlert, isTerminalFiscalReceiptRequired, mapElectronicFiscalCodeToLegacy, resolveCreditNoteFiscalCode, resolveSaleFiscalCode } from '../utils/fiscal/fiscalHelpers';
 import { calculateTransactionTaxSummary } from '../utils/taxSummary';
-import { getTierBadgeClass, getTierLabel, isEgoClubEnabled } from '../utils/egoClub';
+import {
+   calculateAppliedRedemption,
+   getTierBadgeClass,
+   getTierLabel,
+   isEgoClubEnabled,
+} from '../utils/egoClub';
 import UnifiedPaymentModal from './PaymentModal';
 import {
    evaluateCreditSupervisorGate,
@@ -46,6 +51,7 @@ import GlobalDiscountModal from './GlobalDiscountModal';
 import LoyaltyScanModal from './LoyaltyScanModal';
 import LoyaltyRedeemModal from './LoyaltyRedeemModal';
 import { buildRedemptionId, getLoyaltyChannelStatus } from '../services/loyalty/LoyaltyService';
+import { isErpAtomicLoyaltyRedemptionFlagEnabled } from '../utils/erpDiagnostics';
 import TrackingSelectionModal from './TrackingSelectionModal';
 import { db } from '../utils/db';
 import { validateTerminalDocument } from '../utils/validation';
@@ -2343,8 +2349,12 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    const [productionRoutingPrompt, setProductionRoutingPrompt] = useState<ProductionRoutingPromptState | null>(null);
    const [returnToTableMapAfterPayment, setReturnToTableMapAfterPayment] = useState(false);
 
-   // El canje sólo se ofrece si el ERP publica el canal de lealtad en esta caja.
+   // El canje se ofrece si el ERP soporta el canje atómico (EGO-11) o, en su defecto,
+   // si publica el canal heredado `/loyalty/redeem`.
    const loyaltyRedeemChannel = getLoyaltyChannelStatus('/loyalty/redeem');
+   const atomicLoyaltyRedemptionEnabled = isErpAtomicLoyaltyRedemptionFlagEnabled();
+   const loyaltyRedeemAvailable = atomicLoyaltyRedemptionEnabled || loyaltyRedeemChannel.enabled;
+   const hasReturnLines = cart.some(item => Number(item.quantity) < 0);
    const [showTicketOptions, setShowTicketOptions] = useState(false);
    const [showParkedList, setShowParkedList] = useState(false);
    const [showParkAliasModal, setShowParkAliasModal] = useState(false);
@@ -4673,11 +4683,13 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       : nextPaymentFractionPart?.amount ?? cartTotal;
    // Canje EGO Club: cubre parte del ticket y se registra como forma de pago propia.
    // Sólo aplica si el cliente del canje sigue siendo el cliente del ticket.
-   const loyaltyRedemptionApplied = loyaltyRedemption
-      && selectedCustomer
-      && loyaltyRedemption.customerId === selectedCustomer.id
-      ? Math.min(loyaltyRedemption.value, amountBeforeRedemption)
-      : 0;
+   const appliedLoyaltyRedemption = calculateAppliedRedemption({
+      redemption: hasReturnLines ? null : loyaltyRedemption,
+      customerId: selectedCustomer?.id,
+      amountBeforeRedemption,
+   });
+   const loyaltyPointsApplied = appliedLoyaltyRedemption.points;
+   const loyaltyRedemptionApplied = appliedLoyaltyRedemption.value;
    const amountDueNow = Math.max(0, amountBeforeRedemption - loyaltyRedemptionApplied);
    useEffect(() => {
       recordCheckoutDiagnostic('CART_RENDER', { items: processedCart, expectedItemCount: cart.length, total: cartTotal,
@@ -5153,15 +5165,17 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       : '';
 
    // El canje pertenece al cliente y al ticket: si cambia el cliente o se vacía el
-   // ticket, se descarta para no arrastrar un descuento de otra venta.
+   // ticket, se descarta para no arrastrar un descuento de otra venta. Tampoco se
+   // combina con líneas de devolución: la venta mixta no lleva el canje al asiento.
    useEffect(() => {
       setLoyaltyRedemption(current => {
          if (!current) return current;
          if (!selectedCustomer || current.customerId !== selectedCustomer.id) return null;
          if (cart.length === 0) return null;
+         if (hasReturnLines) return null;
          return current;
       });
-   }, [selectedCustomer, cart.length]);
+   }, [selectedCustomer, cart.length, hasReturnLines]);
 
    // --- VISOR SYNC ---
    useEffect(() => {
@@ -5786,7 +5800,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                id: `LOY-${loyaltyRedemption.id.slice(0, 8)}`,
                method: 'LOYALTY',
                methodId: 'LOYALTY',
-               methodLabel: `CANJE EGO CLUB (${loyaltyRedemption.points.toLocaleString('es-DO')} pts)`,
+               methodLabel: `CANJE EGO CLUB (${loyaltyPointsApplied.toLocaleString('es-DO')} pts)`,
                amount: loyaltyRedemptionApplied,
                timestamp: new Date(),
             }]
@@ -6116,9 +6130,14 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      : activeRecoveredReservation ? reservationBalanceDue : undefined,
                   walletDepositAmount: walletDepositAmount > 0 ? walletDepositAmount : undefined,
                   walletPaymentAmount: walletPaymentAmount > 0 ? walletPaymentAmount : undefined,
-                  loyaltyRedemption: loyaltyRedemptionApplied > 0 && loyaltyRedemption
-                     ? { ...loyaltyRedemption, value: loyaltyRedemptionApplied }
+                  loyaltyRedemption: loyaltyPointsApplied > 0 && loyaltyRedemption && !hasReturnLines
+                     ? {
+                        ...loyaltyRedemption,
+                        points: loyaltyPointsApplied,
+                        value: loyaltyRedemptionApplied,
+                     }
                      : undefined,
+                  loyaltyPointsUsed: loyaltyPointsApplied > 0 ? loyaltyPointsApplied : undefined,
                   serviceChargeAmount: cartTip,
                   serviceType: effectiveOrderServiceType,
                   serviceTaxPolicySnapshot: appliedServiceTaxPolicy,
@@ -8784,7 +8803,18 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            </div>
                         </div>
                         <div className="flex items-center gap-2">
-                           {isEgoClubEnabled(config) && loyaltyRedeemChannel.enabled && (selectedCustomer.loyaltyPoints || 0) > 0 && (
+                           {loyaltyRedemptionApplied > 0 ? (
+                              <button
+                                 onClick={() => setLoyaltyRedemption(null)}
+                                 title="Quitar el canje del ticket"
+                                 className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition-all flex items-center gap-1"
+                              >
+                                 <X size={14} />
+                                 <span className="text-[10px] font-black uppercase">
+                                    Quitar canje
+                                 </span>
+                              </button>
+                           ) : isEgoClubEnabled(config) && loyaltyRedeemAvailable && !hasReturnLines && (selectedCustomer.loyaltyPoints || 0) > 0 && (
                               <button
                                  onClick={() => setShowLoyaltyRedeemModal(true)}
                                  title="Canjear puntos EGO Club"
@@ -9606,7 +9636,6 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                availablePoints={selectedCustomer.loyaltyPoints ?? currentPoints}
                onClose={() => setShowLoyaltyRedeemModal(false)}
                onRedeemed={(result) => {
-                  // El saldo mostrado pasa a ser el que devolvió el ERP: no se descuenta localmente.
                   setLoyaltyRedemption({
                      id: buildRedemptionId({ customerId: selectedCustomer.id, points: result.points }),
                      customerId: selectedCustomer.id,
@@ -9619,9 +9648,9 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      terminalId: activeTerminalId,
                   });
                   // El ERP es la autoridad del saldo: se refleja en la colección de
-                  // clientes para que la tarjeta y el próximo canje no muestren el
-                  // saldo anterior hasta el próximo sync.
-                  if (typeof result.balanceAfter === 'number' && onUpdateCustomers) {
+                  // clientes sólo cuando el canje ya fue confirmado por el ERP (flujo
+                  // heredado). En el atómico el saldo cambia al asentar la venta.
+                  if (result.pending !== true && typeof result.balanceAfter === 'number' && onUpdateCustomers) {
                      const balance = Math.max(0, Math.floor(result.balanceAfter));
                      onUpdateCustomers((list) => list.map(customer => (
                         customer.id === selectedCustomer.id
@@ -9630,7 +9659,9 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      )));
                      onSelectCustomer({ ...selectedCustomer, loyaltyPoints: balance });
                   }
-                  setSuccessToast(`Canje EGO Club: ${result.points.toLocaleString('es-DO')} pts`);
+                  setSuccessToast(result.pending === true
+                     ? `Canje EGO Club aplicado al ticket: ${result.points.toLocaleString('es-DO')} pts`
+                     : `Canje EGO Club: ${result.points.toLocaleString('es-DO')} pts`);
                }}
             />
          )}

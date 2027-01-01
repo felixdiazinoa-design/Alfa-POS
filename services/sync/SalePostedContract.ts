@@ -96,6 +96,7 @@ const extractCouponCodes = (transaction: UnknownRecord): string[] => {
 
 const readLoyaltyPointsUsed = (transaction: UnknownRecord): number => {
     const loyalty = asRecord(transaction.loyalty);
+    const redemption = asRecord(transaction.loyaltyRedemption);
     return numberOrZero(
         transaction.loyaltyPointsUsed
         ?? transaction.loyalty_points_used
@@ -103,7 +104,8 @@ const readLoyaltyPointsUsed = (transaction: UnknownRecord): number => {
         ?? transaction.points_used
         ?? transaction.redeemedPoints
         ?? loyalty.pointsUsed
-        ?? loyalty.points_used,
+        ?? loyalty.points_used
+        ?? redemption.points,
     );
 };
 

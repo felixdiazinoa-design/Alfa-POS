@@ -1260,7 +1260,12 @@ export interface LoyaltyTierProgress {
   isMaxTier: boolean;
 }
 
-/** Canje de puntos aplicado a un ticket. El saldo siempre lo dicta el ERP. */
+/**
+ * Canje de puntos aplicado a un ticket.
+ *
+ * En el flujo atómico (EGO-11) los puntos se descuentan al asentar la venta, no al
+ * confirmar el modal. El saldo confirmado sigue siendo el del ERP.
+ */
 export interface LoyaltyRedemption {
   /** Clave idempotente del canje en el POS. */
   id: string;
@@ -1270,7 +1275,7 @@ export interface LoyaltyRedemption {
   value: number;
   redeemRate: number;
   reason: string;
-  /** Saldo resultante según el snapshot devuelto por el ERP. */
+  /** Saldo confirmado por el ERP en el flujo heredado; en el atómico se confirma al cobrar. */
   balanceAfter?: number;
   redeemedAt: string;
   terminalId?: string;
@@ -1951,9 +1956,15 @@ export interface Transaction {
 
   /**
    * Canje de puntos EGO Club aplicado al ticket.
-   * El saldo es el que devolvió el ERP; el POS no lo calcula ni lo descuenta por su cuenta.
+   * En el flujo atómico el POS no lo descuenta: la venta lo envía al ERP y el ERP lo
+   * valida y aplica junto con los puntos ganados.
    */
   loyaltyRedemption?: LoyaltyRedemption;
+  /**
+   * Puntos usados por el canje, enviados en `summary.loyalty_points_used` del evento de
+   * venta. Es la fuente que usa el ERP para asentar el canje (EGO-11).
+   */
+  loyaltyPointsUsed?: number;
 
   // Accounts Receivable (CxC)
   dueDate?: string;         // ISO Date

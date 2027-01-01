@@ -2,7 +2,11 @@ import React, { useMemo, useState } from 'react';
 import { AlertCircle, Coins, Loader2, X } from 'lucide-react';
 import type { BusinessConfig, Customer } from '../types';
 import { calculateRedemptionBounds, getTierLabel, pointsToCurrency } from '../utils/egoClub';
-import { getLoyaltyChannelStatus, redeemPoints } from '../services/loyalty/LoyaltyService';
+import { buildRedemptionId, getLoyaltyChannelStatus, redeemPoints } from '../services/loyalty/LoyaltyService';
+import {
+    getAtomicLoyaltyRedemptionAvailability,
+    isErpAtomicLoyaltyRedemptionFlagEnabled,
+} from '../utils/erpDiagnostics';
 
 interface LoyaltyRedeemModalProps {
     config: BusinessConfig;
@@ -13,21 +17,29 @@ interface LoyaltyRedeemModalProps {
     /** Saldo disponible según el ERP (último sincronizado). */
     availablePoints: number;
     onClose: () => void;
-    /** Se invoca sólo si el ERP autorizó el canje. */
-    onRedeemed: (result: { points: number; value: number; balanceAfter?: number; reason: string }) => void;
+    /**
+     * Se invoca al confirmar el canje. En el flujo atómico queda pendiente hasta que la
+     * venta se cobre y el ERP lo aplique; en el flujo heredado el ERP ya lo autorizó.
+     */
+    onRedeemed: (result: {
+        points: number;
+        value: number;
+        balanceAfter?: number;
+        reason: string;
+        pending?: boolean;
+    }) => void;
 }
 
 /**
  * Canje de puntos EGO Club en el ticket.
  *
- * La operación es en línea y **falla cerrada**: si el ERP no autoriza, no se aplica ningún
- * descuento y la línea del ticket no se toca. El tope es
- * `min(puntos disponibles, total del ticket / tasa de canje)` y el mínimo es el umbral de
- * canje del nivel del socio (un umbral, no un saldo residual).
+ * El tope es `min(puntos disponibles, total del ticket / tasa de canje)` y el mínimo es
+ * el umbral de canje del nivel del socio (un umbral, no un saldo residual).
  *
- * Si el canal de lealtad no está disponible en esta caja (`/loyalty/redeem` no publicado o
- * bandera apagada), el modal se muestra degradado: explica el motivo y no deja canjear,
- * sin bloquear la venta ni mostrar un error de red.
+ * Con la bandera `VITE_ERP_SUPPORTS_ATOMIC_LOYALTY_REDEMPTION` activa (EGO-11) el modal
+ * no llama al ERP: deja el canje pendiente en el ticket y la venta lo envía al asiento.
+ * Sin conexión el canje se bloquea porque no podría confirmarse al cobrar. Sin la
+ * bandera se conserva el flujo heredado `/loyalty/redeem`, que falla cerrado.
  */
 const LoyaltyRedeemModal: React.FC<LoyaltyRedeemModalProps> = ({
     config,
@@ -38,7 +50,12 @@ const LoyaltyRedeemModal: React.FC<LoyaltyRedeemModalProps> = ({
     onClose,
     onRedeemed,
 }) => {
-    const channel = useMemo(() => getLoyaltyChannelStatus('/loyalty/redeem'), []);
+    const atomicEnabled = isErpAtomicLoyaltyRedemptionFlagEnabled();
+    const legacyChannel = useMemo(() => getLoyaltyChannelStatus('/loyalty/redeem'), []);
+    const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+    const channel = atomicEnabled
+        ? getAtomicLoyaltyRedemptionAvailability(online)
+        : legacyChannel;
     const redemptionEnabled = channel.enabled;
 
     const bounds = useMemo(() => calculateRedemptionBounds({
@@ -50,6 +67,9 @@ const LoyaltyRedeemModal: React.FC<LoyaltyRedeemModalProps> = ({
 
     const [pointsInput, setPointsInput] = useState<string>(String(bounds.canRedeem ? bounds.max : bounds.minUnits));
     const [reason, setReason] = useState('Canje EGO Club');
+    // El id heredado se mantiene estable durante la vida del modal: un reintento del mismo
+    // canje reutiliza la clave en lugar de crear dos redenciones.
+    const [attemptAt] = useState(() => new Date());
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -71,12 +91,30 @@ const LoyaltyRedeemModal: React.FC<LoyaltyRedeemModalProps> = ({
             return;
         }
 
+        const canjeReason = reason.trim() || 'Canje EGO Club';
+        if (atomicEnabled) {
+            onRedeemed({
+                points,
+                value,
+                reason: canjeReason,
+                pending: true,
+            });
+            onClose();
+            return;
+        }
+
         setSaving(true);
         try {
             const result = await redeemPoints({
                 customerId: customer.id,
                 points,
-                reason: reason.trim() || 'Canje EGO Club',
+                reason: canjeReason,
+                clientRedemptionId: buildRedemptionId({
+                    customerId: customer.id,
+                    points,
+                    at: attemptAt,
+                }),
+                ticketAmount: ticketTotal,
             });
 
             if (!result.ok) {
@@ -91,7 +129,7 @@ const LoyaltyRedeemModal: React.FC<LoyaltyRedeemModalProps> = ({
                 points,
                 value,
                 balanceAfter: result.balance,
-                reason: reason.trim() || 'Canje EGO Club',
+                reason: canjeReason,
             });
             onClose();
         } finally {
@@ -105,7 +143,8 @@ const LoyaltyRedeemModal: React.FC<LoyaltyRedeemModalProps> = ({
                 <header className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
                     <div>
                         <h2 className="text-base font-black text-gray-900 flex items-center gap-2">
-                            <Coins className="text-amber-500" size={18} /> Canjear puntos
+                            <Coins className="text-amber-500" size={18} />
+                            {atomicEnabled ? 'Aplicar canje' : 'Canjear puntos'}
                         </h2>
                         <p className="text-xs text-gray-500">
                             {customer.name}
@@ -145,6 +184,11 @@ const LoyaltyRedeemModal: React.FC<LoyaltyRedeemModalProps> = ({
                     <p className="text-[10px] font-bold text-gray-400">
                         El saldo mínimo es un umbral para habilitar el canje: puedes canjear desde 1 punto hasta el máximo del ticket.
                     </p>
+                    {atomicEnabled && (
+                        <p className="text-[10px] font-bold text-emerald-700/80">
+                            Los puntos se descuentan cuando se cobra el ticket. Si abandonas el ticket, no se descuentan.
+                        </p>
+                    )}
 
                     {!bounds.canRedeem && (
                         <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800">
@@ -191,7 +235,11 @@ const LoyaltyRedeemModal: React.FC<LoyaltyRedeemModalProps> = ({
                             onChange={(event) => setReason(event.target.value)}
                             className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-2 text-sm font-bold text-gray-800 outline-none focus:border-blue-400 disabled:bg-gray-100"
                         />
-                        <span className="text-[10px] text-gray-400">Queda registrado en la línea del ticket y en el cierre de caja</span>
+                        <span className="text-[10px] text-gray-400">
+                            {atomicEnabled
+                                ? 'Se registra en la venta y en el movimiento del socio al cobrar'
+                                : 'Queda registrado en la línea del ticket y en el cierre de caja'}
+                        </span>
                     </label>
 
                     {error && (
@@ -212,7 +260,7 @@ const LoyaltyRedeemModal: React.FC<LoyaltyRedeemModalProps> = ({
                         className="px-5 py-2 rounded-xl text-sm font-black text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 flex items-center gap-2"
                     >
                         {saving ? <Loader2 size={16} className="animate-spin" /> : <Coins size={16} />}
-                        Canjear {currencySymbol}{value.toFixed(2)}
+                        {atomicEnabled ? 'Aplicar canje' : 'Canjear'} {currencySymbol}{value.toFixed(2)}
                     </button>
                 </footer>
             </div>
