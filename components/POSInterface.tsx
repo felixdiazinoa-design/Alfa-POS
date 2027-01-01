@@ -4,7 +4,7 @@ import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallba
 import { Capacitor } from '@capacitor/core';
 import {
    Search, Trash2, MoreVertical,
-   CreditCard, Banknote, User, Tag, Grid, Save,
+   CreditCard, User, Tag, Grid, Save,
    Settings, Users, History, Wallet,
    UserPlus, PlusCircle, X, Percent, ArrowLeft, ChevronLeft, ChevronRight,
    Scale as ScaleIcon, PauseCircle, LogOut, Minus, Plus, Edit3,
@@ -24,9 +24,8 @@ import {
    DeviceRole, DeviceFormFactor, DeviceOrientation,
    Customer, Product, CartItem, Transaction, ParkedTicket, Warehouse, NCFType, FiscalDocumentCode,
    PaymentEntry, Table, Reservation, ReservationAdvancePayment, ZReport, Room, Permission, ProductPrice, RedeemedCouponRef, ProductVariant,
-   OrderServiceType, CashMovement, CashMovementMeta, LoyaltyRedemption, PaymentMethod
+   OrderServiceType, CashMovement, CashMovementMeta, LoyaltyRedemption
 } from '../types';
-import { allowsDefaultPaymentMethods } from '../utils/erpPaymentMethods';
 import { hasProductPromotion } from '../utils/promotionEngine';
 import { getDefaultFiscalProvider, getEffectiveFiscalComplianceConfig, getFiscalReserveAlert, isTerminalFiscalReceiptRequired, mapElectronicFiscalCodeToLegacy, resolveCreditNoteFiscalCode, resolveSaleFiscalCode } from '../utils/fiscal/fiscalHelpers';
 import { calculateTransactionTaxSummary } from '../utils/taxSummary';
@@ -2360,24 +2359,6 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    const [erpReachable, setErpReachable] = useState(true);
    const [showSplitModal, setShowSplitModal] = useState(false);
    const [showPaymentModal, setShowPaymentModal] = useState(false);
-   const [preferredPaymentMethodType, setPreferredPaymentMethodType] = useState<PaymentMethod | null>(null);
-   const checkoutPaymentMethods = useMemo<Array<{ id: string; name: string; type: PaymentMethod; isEnabled?: boolean }>>(() => {
-      const configured = (config.paymentMethods || [])
-         .filter(method => method.isEnabled)
-         .map(method => ({
-            id: method.id,
-            name: method.name || method.id,
-            type: method.type,
-            isEnabled: method.isEnabled,
-         }));
-      if (configured.length > 0) return configured;
-      if (!allowsDefaultPaymentMethods(config)) return [];
-      return [
-         { id: 'CASH', name: 'Efectivo', type: 'CASH' as PaymentMethod, isEnabled: true },
-         { id: 'CARD', name: 'Tarjeta', type: 'CARD' as PaymentMethod, isEnabled: true },
-         { id: 'QR', name: 'Digital', type: 'QR' as PaymentMethod, isEnabled: true },
-      ];
-   }, [config.paymentMethods, config.paymentMethodsSource]);
 
    // Canje EGO Club del ticket actual (ya autorizado por el ERP).
    const [loyaltyRedemption, setLoyaltyRedemption] = useState<LoyaltyRedemption | null>(null);
@@ -7926,6 +7907,93 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   </div>
                   <span className="pos-c-online-dot" />
                </div>
+               <section className="pos-c-client" aria-label="Cliente del ticket">
+                  <div className="pos-c-client-head">
+                     <span className="pos-c-client-label">Cliente</span>
+                     <div className="pos-c-client-head-right">
+                        {selectedCustomer && egoClubTierLabel && (
+                           <span className={`pos-c-client-tier ${getTierBadgeClass(selectedCustomer.tier)}`}>{egoClubTierLabel}</span>
+                        )}
+                        {selectedCustomer && (
+                           <button
+                              type="button"
+                              onClick={() => onSelectCustomer(null)}
+                              className="pos-c-client-remove"
+                              title="Quitar cliente del ticket"
+                              aria-label="Quitar cliente del ticket"
+                           >
+                              <X size={13} />
+                           </button>
+                        )}
+                     </div>
+                  </div>
+                  {selectedCustomer ? (
+                     <>
+                        <div className="pos-c-client-main">
+                           <button
+                              type="button"
+                              className="pos-c-client-person"
+                              onClick={onOpenCustomers}
+                              title="Cambiar cliente"
+                           >
+                              {resolveCustomerImageSrc(selectedCustomer) ? (
+                                 <img src={resolveCustomerImageSrc(selectedCustomer)!} alt={selectedCustomer.name} className="h-full w-full rounded-full object-cover" />
+                              ) : (
+                                 <span className="pos-c-client-avatar-initial">{selectedCustomer.name.substring(0, 2).toUpperCase()}</span>
+                              )}
+                              <span className="pos-c-client-copy">
+                                 <span className="pos-c-client-name">{selectedCustomer.name}</span>
+                                 <span className="pos-c-client-phone">{selectedCustomer.phone || selectedCustomer.taxId || 'Sin teléfono'}</span>
+                              </span>
+                           </button>
+                           {(selectedCustomer.loyaltyPoints || 0) > 0 && (
+                              isEgoClubEnabled(config) && loyaltyRedeemAvailable && !hasReturnLines ? (
+                                 <button
+                                    type="button"
+                                    className="pos-c-client-points"
+                                    onClick={() => setShowLoyaltyRedeemModal(true)}
+                                    title="Canjear puntos EGO Club"
+                                 >
+                                    <Coins size={14} /> {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} pts
+                                 </button>
+                              ) : (
+                                 <span className="pos-c-client-points">
+                                    <Coins size={14} /> {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} pts
+                                 </span>
+                              )
+                           )}
+                        </div>
+                        <div className="pos-c-client-meta">
+                           <span>Vendedor · <b>{ticketSellerLabel || 'Sin asignar'}</b></span>
+                           {isDelinquent && <span className="pos-c-client-warning">Crédito bloqueado</span>}
+                        </div>
+                        <div className="pos-c-client-actions">
+                           {loyaltyRedemptionApplied > 0 && (
+                              <button
+                                 type="button"
+                                 onClick={() => setLoyaltyRedemption(null)}
+                                 className="pos-c-client-action pos-c-client-action-danger"
+                                 title="Quitar el canje del ticket"
+                              >
+                                 <X size={13} /> Quitar canje
+                              </button>
+                           )}
+                           <button
+                              type="button"
+                              onClick={openRecoverReservationForSelectedCustomer}
+                              className="pos-c-client-action"
+                              title="Ver reservas activas del cliente"
+                           >
+                              <QrCode size={13} /> Res. {selectedCustomerActiveReservationsCount}
+                           </button>
+                        </div>
+                     </>
+                  ) : (
+                     <button type="button" className="pos-c-client-empty" onClick={onOpenCustomers}>
+                        <UserPlus size={17} /> Asignar cliente
+                     </button>
+                  )}
+               </section>
                <div className="pos-c-rail-actions">
                   <span className="pos-c-rail-label">Acciones</span>
                   <div className="pos-c-context-grid">
@@ -7987,12 +8055,41 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      />
                   </div>
                </div>
+               <div className="pos-c-rail-options">
+                  <span className="pos-c-rail-label">Opciones de cobro</span>
+                  <div className="pos-c-rail-other">
+                     <ActionGrid
+                        actionRegion="ticket"
+                        orientation="horizontal"
+                        onAction={handleGridAction}
+                        config={config}
+                        parkedTicketsCount={parkedTickets.length}
+                        isReturnMode={isReturnMode}
+                        hasCartItems={cart.length > 0}
+                        globalDiscountValue={globalDiscount.value}
+                        showLogout={false}
+                        allowWaitList={!activeTable}
+                        hideFinancialClosings={isOrderTakerMode}
+                     />
+                  </div>
+                  <button
+                     type="button"
+                     onClick={handleClearFreshCartItems}
+                     disabled={!hasClearableFreshItems}
+                     className={`pos-c-rail-delete${!hasClearableFreshItems ? ' is-disabled' : ''}`}
+                     title="Eliminar todos los artículos del ticket"
+                     aria-label="Eliminar ticket y borrar todos los artículos"
+                  >
+                     <Trash2 size={20} strokeWidth={2.3} aria-hidden="true" />
+                     <span>ELIMINAR TICKET</span>
+                  </button>
+               </div>
                <div className="pos-c-rail-bottom">
                   <div className="pos-c-rail-bottom-row">
                      <span className="pos-c-online"><span className="pos-c-online-dot" />{typeof navigator === 'undefined' || navigator.onLine !== false ? 'EN LÍNEA' : 'SIN CONEXIÓN'}</span>
                      <span className="pos-c-rail-bottom-meta">{syncState.pendingCount > 0 ? `${syncState.pendingCount} pendientes` : '0 pendientes'}</span>
                   </div>
-                  <span className="pos-c-rail-bottom-meta">Jornada abierta · {terminalDisplayLabel}</span>
+                  <span className="pos-c-rail-bottom-meta">Jornada abierta</span>
                </div>
             </aside>
          )}
@@ -9037,7 +9134,6 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                         onAssignSeller={(cartId) => openSellerPicker({ mode: 'LINE', cartId })}
                         onChangeQuantity={changeCartLineQuantity}
                         resolveSellerName={resolveSalespersonLabel}
-                        compact
                      />
                   </div>
                ) : (
@@ -9403,100 +9499,6 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   isRetailMode ? (
                      // --- RETAIL MODE FOOTER (HORIZONTAL) ---
                      <>
-                        {useCobroFocoLayout && (
-                           <>
-                              <section className="pos-c-client" aria-label="Cliente del ticket">
-                                 <div className="pos-c-client-head">
-                                    <span className="pos-c-client-label">Cliente</span>
-                                    <div className="pos-c-client-head-right">
-                                       {selectedCustomer && egoClubTierLabel && (
-                                          <span className={`pos-c-client-tier ${getTierBadgeClass(selectedCustomer.tier)}`}>{egoClubTierLabel}</span>
-                                       )}
-                                       {selectedCustomer && (
-                                          <button
-                                             type="button"
-                                             onClick={() => onSelectCustomer(null)}
-                                             className="pos-c-client-remove"
-                                             title="Quitar cliente del ticket"
-                                             aria-label="Quitar cliente del ticket"
-                                          >
-                                             <X size={13} />
-                                          </button>
-                                       )}
-                                    </div>
-                                 </div>
-                                 {selectedCustomer ? (
-                                    <>
-                                       <div className="pos-c-client-main">
-                                          <button
-                                             type="button"
-                                             className="pos-c-client-person"
-                                             onClick={onOpenCustomers}
-                                             title="Cambiar cliente"
-                                          >
-                                             {resolveCustomerImageSrc(selectedCustomer) ? (
-                                                <img src={resolveCustomerImageSrc(selectedCustomer)!} alt={selectedCustomer.name} className="h-full w-full rounded-full object-cover" />
-                                             ) : (
-                                                <span className="pos-c-client-avatar-initial">{selectedCustomer.name.substring(0, 2).toUpperCase()}</span>
-                                             )}
-                                             <span className="pos-c-client-copy">
-                                                <span className="pos-c-client-name">{selectedCustomer.name}</span>
-                                                <span className="pos-c-client-phone">{selectedCustomer.phone || selectedCustomer.taxId || 'Sin teléfono'}</span>
-                                             </span>
-                                          </button>
-                                          {(selectedCustomer.loyaltyPoints || 0) > 0 && (
-                                             isEgoClubEnabled(config) && loyaltyRedeemAvailable && !hasReturnLines ? (
-                                                <button
-                                                   type="button"
-                                                   className="pos-c-client-points"
-                                                   onClick={() => setShowLoyaltyRedeemModal(true)}
-                                                   title="Canjear puntos EGO Club"
-                                                >
-                                                   <Coins size={14} /> {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} pts
-                                                </button>
-                                             ) : (
-                                                <span className="pos-c-client-points">
-                                                   <Coins size={14} /> {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} pts
-                                                </span>
-                                             )
-                                          )}
-                                       </div>
-                                       <div className="pos-c-client-meta">
-                                          <span>Vendedor · <b>{ticketSellerLabel || 'Sin asignar'}</b></span>
-                                          {isDelinquent && <span className="pos-c-client-warning">Crédito bloqueado</span>}
-                                       </div>
-                                       <div className="pos-c-client-actions">
-                                          {loyaltyRedemptionApplied > 0 && (
-                                             <button
-                                                type="button"
-                                                onClick={() => setLoyaltyRedemption(null)}
-                                                className="pos-c-client-action pos-c-client-action-danger"
-                                                title="Quitar el canje del ticket"
-                                             >
-                                                <X size={13} /> Quitar canje
-                                             </button>
-                                          )}
-                                          <button
-                                             type="button"
-                                             onClick={openRecoverReservationForSelectedCustomer}
-                                             className="pos-c-client-action"
-                                             title="Ver reservas activas del cliente"
-                                          >
-                                             <QrCode size={13} /> Res. {selectedCustomerActiveReservationsCount}
-                                          </button>
-                                       </div>
-                                    </>
-                                 ) : (
-                                    <button type="button" className="pos-c-client-empty" onClick={onOpenCustomers}>
-                                       <UserPlus size={17} /> Asignar cliente
-                                    </button>
-                                 )}
-                              </section>
-                              <div className="pos-c-checkout-head">
-                                 <span className="pos-c-checkout-title">Cobro</span>
-                              </div>
-                           </>
-                        )}
                         {!useCobroFocoLayout && (
                         <div className="supermarket-footer-secondary min-w-0">
                            <ActionGrid
@@ -9529,77 +9531,21 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            hideStatus={useCobroFocoLayout}
                         />
                         <div className="supermarket-checkout">
-                           {useCobroFocoLayout && checkoutPaymentMethods.length > 0 && (
-                              <div className="pos-c-pay-section">
-                                 <span className="pos-c-pay-label">Método de pago</span>
-                                 <div className="pos-c-pay-grid">
-                                    {checkoutPaymentMethods.map((method) => {
-                                       const MethodIcon = method.type === 'CASH'
-                                          ? Banknote
-                                          : method.type === 'QR'
-                                             ? QrCode
-                                             : method.type === 'WALLET'
-                                                ? Wallet
-                                                : method.type === 'ADVANCE'
-                                                   ? Coins
-                                                   : method.type === 'OTHER'
-                                                      ? Split
-                                                      : CreditCard;
-                                       const tone = method.type === 'CASH'
-                                          ? 'green'
-                                          : method.type === 'QR'
-                                             ? 'orange'
-                                             : method.type === 'WALLET' || method.type === 'ADVANCE'
-                                                ? 'violet'
-                                                : method.type === 'CARD' || method.type === 'CREDIT' || method.type === 'STORE_CREDIT'
-                                                   ? 'blue'
-                                                   : 'slate';
-                                       const selected = (preferredPaymentMethodType || checkoutPaymentMethods[0]?.type) === method.type;
-                                       return (
-                                          <button
-                                             key={method.id}
-                                             type="button"
-                                             onClick={() => setPreferredPaymentMethodType(method.type)}
-                                             className={`pos-c-pay-tile pos-c-pay-${tone}${selected ? ' is-selected' : ''}`}
-                                             title={`Usar ${method.name} al cobrar`}
-                                             aria-pressed={selected}
-                                          >
-                                             <MethodIcon size={22} strokeWidth={2.3} aria-hidden="true" />
-                                             <span>{method.name}</span>
-                                             {selected && <span className="pos-c-pay-check"><Check size={10} strokeWidth={3} /></span>}
-                                          </button>
-                                       );
-                                    })}
-                                    <button
-                                       type="button"
-                                       onClick={handleClearFreshCartItems}
-                                       disabled={!hasClearableFreshItems}
-                                       className={`pos-c-pay-tile pos-c-pay-danger${!hasClearableFreshItems ? ' is-disabled' : ''}`}
-                                       title="Eliminar todos los artículos del ticket"
-                                       aria-label="Eliminar ticket y borrar todos los artículos"
-                                    >
-                                       <Trash2 size={22} strokeWidth={2.3} aria-hidden="true" />
-                                       <span>ELIMINAR TICKET</span>
-                                    </button>
-                                 </div>
-                              </div>
+                           {!useCobroFocoLayout && (
+                              <ActionGrid
+                                 actionRegion="ticket"
+                                 orientation="horizontal"
+                                 onAction={handleGridAction}
+                                 config={config}
+                                 parkedTicketsCount={parkedTickets.length}
+                                 isReturnMode={isReturnMode}
+                                 hasCartItems={cart.length > 0}
+                                 globalDiscountValue={globalDiscount.value}
+                                 showLogout={false}
+                                 allowWaitList={!activeTable}
+                                 hideFinancialClosings={isOrderTakerMode}
+                              />
                            )}
-                           {useCobroFocoLayout && (
-                              <span className="pos-c-options-label">Opciones de cobro</span>
-                           )}
-                           <ActionGrid
-                              actionRegion="ticket"
-                              orientation="horizontal"
-                              onAction={handleGridAction}
-                              config={config}
-                              parkedTicketsCount={parkedTickets.length}
-                              isReturnMode={isReturnMode}
-                              hasCartItems={cart.length > 0}
-                              globalDiscountValue={globalDiscount.value}
-                              showLogout={false}
-                              allowWaitList={!activeTable}
-                              hideFinancialClosings={isOrderTakerMode}
-                           />
                            <div className="supermarket-checkout-buttons">
                               <button
                                  onClick={() => triggerSafetyGate('Cerrar Sesión', onLogout)}
@@ -9933,7 +9879,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                onConfirm={handleSplitConfirm}
             />
          )}
-         {showPaymentModal && <UnifiedPaymentModal total={amountBeforeRedemption} items={cart} taxAmount={nextPaymentFractionPart && cartTotal > 0 ? cartTax * (amountDueNow / cartTotal) : cartTax} currencySymbol={baseCurrency.symbol} config={config} initialMethodType={preferredPaymentMethodType || undefined} preAppliedPayments={loyaltyCashPaymentsForCheckout} onClose={() => {
+         {showPaymentModal && <UnifiedPaymentModal total={amountBeforeRedemption} items={cart} taxAmount={nextPaymentFractionPart && cartTotal > 0 ? cartTax * (amountDueNow / cartTotal) : cartTax} currencySymbol={baseCurrency.symbol} config={config} preAppliedPayments={loyaltyCashPaymentsForCheckout} onClose={() => {
             recordCheckoutDiagnostic('PAYMENT_CLOSE');
             setShowPaymentModal(false);
             if (returnToTableMapAfterPayment && onOpenTableMap) {

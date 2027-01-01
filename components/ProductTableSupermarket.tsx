@@ -115,7 +115,7 @@ const ProductTableSupermarket: React.FC<ProductTableSupermarketProps> = ({
                         <th className="px-2 py-2 text-right" style={{ width: compact ? '88px' : '11%' }}>Precio<span className="block text-[8px] tracking-normal font-medium normal-case">Unitario</span></th>
                         <th className="px-2 py-2 text-right" style={{ width: compact ? '76px' : '9%' }}>ITBIS<span className="block text-[8px] tracking-normal font-medium normal-case">{taxIncluded ? 'Incluido' : 'Línea'}</span></th>
                         <th className="px-2 py-2 text-right text-[#132124]" style={{ width: compact ? '88px' : '11%' }}>Total</th>
-                        <th className="px-1 py-2 text-center" style={{ width: compact ? '58px' : '52px' }}>Acciones</th>
+                        <th className="px-1 py-2 text-center" style={{ width: compact ? '58px' : '64px' }}>Acciones</th>
                     </tr>
                 </thead>
                 <tbody className="text-sm divide-y divide-[#EDF2F1]">
