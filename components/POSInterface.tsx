@@ -1151,6 +1151,20 @@ const buildUberRecoveredPayment = (reservation: Reservation, amount: number): Pa
    };
 };
 
+/**
+ * EGO CASH es el canje de puntos EGO Club con el que se paga parte (o todo) el
+ * ticket. Se modela como una forma de pago no monetaria para que el cajero la vea
+ * en el desglose de cobro, no solo como un total ya rebajado.
+ */
+const buildLoyaltyCashPaymentEntry = (redemptionId: string, points: number, value: number): PaymentEntry => ({
+   id: `LOY-${redemptionId.slice(0, 8)}`,
+   method: 'LOYALTY',
+   methodId: 'LOYALTY',
+   methodLabel: `EGO CASH (${points.toLocaleString('es-DO')} pts)`,
+   amount: value,
+   timestamp: new Date(),
+});
+
 const POSInterface: React.FC<POSInterfaceProps> = ({
    config,
    currentUser,
@@ -4691,6 +4705,13 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    const loyaltyPointsApplied = appliedLoyaltyRedemption.points;
    const loyaltyRedemptionApplied = appliedLoyaltyRedemption.value;
    const amountDueNow = Math.max(0, amountBeforeRedemption - loyaltyRedemptionApplied);
+   // La misma línea que se asentará en la venta se entrega al modal de cobro para
+   // que el cajero vea EGO CASH como forma de pago y pague solo el restante con el
+   // método que seleccione.
+   const loyaltyCashPaymentsForCheckout = useMemo<PaymentEntry[]>(() => {
+      if (loyaltyRedemptionApplied <= 0 || !loyaltyRedemption) return [];
+      return [buildLoyaltyCashPaymentEntry(loyaltyRedemption.id, loyaltyPointsApplied, loyaltyRedemptionApplied)];
+   }, [loyaltyRedemptionApplied, loyaltyPointsApplied, loyaltyRedemption]);
    useEffect(() => {
       recordCheckoutDiagnostic('CART_RENDER', { items: processedCart, expectedItemCount: cart.length, total: cartTotal,
          tableId: activeTable?.id, orderId: activeTable?.currentOrderId, terminalId: activeTerminalId });
@@ -5794,19 +5815,17 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             reservationAdvancePayments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0) * 100,
          ) / 100;
          // Canje EGO Club como forma de pago no monetaria, con su propia línea y motivo,
-         // para que el cierre de caja cuadre contra el total del ticket.
-         const redemptionPayment: PaymentEntry[] = loyaltyRedemptionApplied > 0 && loyaltyRedemption
-            ? [{
-               id: `LOY-${loyaltyRedemption.id.slice(0, 8)}`,
-               method: 'LOYALTY',
-               methodId: 'LOYALTY',
-               methodLabel: `CANJE EGO CLUB (${loyaltyPointsApplied.toLocaleString('es-DO')} pts)`,
-               amount: loyaltyRedemptionApplied,
-               timestamp: new Date(),
-            }]
+         // para que el cierre de caja cuadre contra el total del ticket. El modal de cobro
+         // ya la recibe como pago aplicado; solo se agrega aquí si el flujo no pasó por él.
+         const incomingPayments = Array.isArray(payments) ? payments : [];
+         const expectedRedemptionPaymentId = loyaltyRedemption ? `LOY-${loyaltyRedemption.id.slice(0, 8)}` : null;
+         const hasPreAppliedLoyaltyPayment = Boolean(expectedRedemptionPaymentId)
+            && incomingPayments.some(payment => payment.id === expectedRedemptionPaymentId);
+         const redemptionPayment: PaymentEntry[] = loyaltyRedemptionApplied > 0 && loyaltyRedemption && !hasPreAppliedLoyaltyPayment
+            ? [buildLoyaltyCashPaymentEntry(loyaltyRedemption.id, loyaltyPointsApplied, loyaltyRedemptionApplied)]
             : [];
          const paymentsForTransaction = [
-            ...payments,
+            ...incomingPayments,
             ...reservationAdvancePayments,
             ...redemptionPayment,
          ];
@@ -9618,7 +9637,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                onConfirm={handleSplitConfirm}
             />
          )}
-         {showPaymentModal && <UnifiedPaymentModal total={amountDueNow} items={cart} taxAmount={nextPaymentFractionPart && cartTotal > 0 ? cartTax * (amountDueNow / cartTotal) : cartTax} currencySymbol={baseCurrency.symbol} config={config} onClose={() => {
+         {showPaymentModal && <UnifiedPaymentModal total={amountBeforeRedemption} items={cart} taxAmount={nextPaymentFractionPart && cartTotal > 0 ? cartTax * (amountDueNow / cartTotal) : cartTax} currencySymbol={baseCurrency.symbol} config={config} preAppliedPayments={loyaltyCashPaymentsForCheckout} onClose={() => {
             recordCheckoutDiagnostic('PAYMENT_CLOSE');
             setShowPaymentModal(false);
             if (returnToTableMapAfterPayment && onOpenTableMap) {

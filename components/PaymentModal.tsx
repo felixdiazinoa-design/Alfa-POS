@@ -5,7 +5,7 @@ import React, { useState, useEffect, useLayoutEffect, useMemo } from 'react';
 import {
    X, CreditCard, Banknote, QrCode, CheckCircle2,
    Trash2, Plus, Wallet, Printer, Mail, ShieldAlert,
-   Repeat, ArrowRightLeft, DollarSign, Zap, Smartphone, Percent
+   Repeat, ArrowRightLeft, DollarSign, Zap, Smartphone, Percent, Coins
 } from 'lucide-react';
 import {
    PaymentEntry,
@@ -79,6 +79,12 @@ interface PaymentModalProps {
    roles?: RoleDefinition[];
    isRestaurantMode?: boolean;
    isInstallmentPayment?: boolean;
+   /**
+    * Formas de pago ya aplicadas al ticket (por ejemplo, el canje EGO CASH).
+    * Se muestran en el desglose y cuentan para el restante, pero no se pueden
+    * eliminar desde el modal: el cajero las quita en el ticket con "Quitar canje".
+    */
+   preAppliedPayments?: PaymentEntry[];
 }
 
 type ResolvedPaymentMethod = {
@@ -147,6 +153,8 @@ const getDefaultIconByType = (type: PaymentMethod): React.ElementType => {
          return Wallet;
       case 'ADVANCE':
          return ArrowRightLeft;
+      case 'LOYALTY':
+         return Coins;
       default:
          return Wallet;
    }
@@ -166,6 +174,8 @@ const getDefaultLabelByType = (type: PaymentMethod): string => {
          return 'Crédito';
       case 'ADVANCE':
          return 'Anticipo';
+      case 'LOYALTY':
+         return 'EGO CASH';
       default:
          return 'Otro';
    }
@@ -246,10 +256,19 @@ type GatewayProgressOverlayState = {
 
 import SupervisorAuthModal from './SupervisorAuthModal';
 
-const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, items, taxAmount = 0, currencySymbol, config, onClose, onConfirm, themeColor, customer, isDelinquent, users, isMaster, currentUser, roles, isRestaurantMode, isInstallmentPayment = false }) => {
+const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, items, taxAmount = 0, currencySymbol, config, onClose, onConfirm, themeColor, customer, isDelinquent, users, isMaster, currentUser, roles, isRestaurantMode, isInstallmentPayment = false, preAppliedPayments }) => {
    markRenderStart('PAYMENT_MODAL');
    useLayoutEffect(() => markRenderEnd('PAYMENT_MODAL'));
-   const [payments, setPayments] = useState<PaymentEntry[]>([]);
+   const preAppliedPaymentsSafe = useMemo(
+      () => preAppliedPayments || [],
+      [preAppliedPayments]
+   );
+   const preAppliedPaymentIds = useMemo(
+      () => new Set(preAppliedPaymentsSafe.map(payment => payment.id)),
+      [preAppliedPaymentsSafe]
+   );
+   const hasPreAppliedPayments = preAppliedPaymentsSafe.length > 0;
+   const [payments, setPayments] = useState<PaymentEntry[]>(() => preAppliedPaymentsSafe.map(payment => ({ ...payment })));
    const [activeMethodKey, setActiveMethodKey] = useState<string>('');
    const [inputAmount, setInputAmount] = useState<string>('');
    const [isSuccessScreen, setIsSuccessScreen] = useState(false);
@@ -908,7 +927,10 @@ const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, items, taxAmo
       }
    };
 
-   const handleRemovePayment = (id: string) => { setPayments(prev => prev.filter(p => p.id !== id)); };
+   const handleRemovePayment = (id: string) => {
+      if (preAppliedPaymentIds.has(id)) return;
+      setPayments(prev => prev.filter(p => p.id !== id));
+   };
 
    const handleFinalize = async () => {
       recordCheckoutDiagnostic('PAYMENT_MODAL_CONFIRM', { items, total, payments });
@@ -1357,7 +1379,7 @@ const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, items, taxAmo
 
                <div className="mb-3 md:mb-4 lg:mb-4 flex flex-col md:block items-center md:items-start text-center md:text-left">
                   <p className={`font-medium uppercase text-[10px] md:text-xs tracking-widest mb-1 ${isRefund ? 'text-rose-500' : 'text-gray-500'}`}>
-                     {isRefund ? 'Monto a Devolver' : 'Total a Cobrar'}
+                     {isRefund ? 'Monto a Devolver' : hasPreAppliedPayments ? 'Total del Ticket' : 'Total a Cobrar'}
                   </p>
                   <h1 className={`text-3xl md:text-4xl lg:text-[2.7rem] font-black leading-none ${isRefund ? 'text-rose-600' : 'text-gray-900'}`}>
                      {currencySymbol}{effectiveTotalToPay.toFixed(2)}
@@ -1443,6 +1465,7 @@ const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, items, taxAmo
                   {payments.map(p => {
                      const EntryIcon = getEntryIcon(p);
                      const previewLine = paymentPreviewById.get(p.id);
+                     const isPreAppliedPayment = preAppliedPaymentIds.has(p.id);
                      const displayCurrencyCode = previewLine?.currencyCode || p.currencyCode || baseCurrency.code;
                      const displayCurrencySymbol = resolveCurrencySymbol(config, displayCurrencyCode, currencySymbol);
                      const displayReceivedOriginal = previewLine?.receivedOriginal ?? Number(p.amountOriginal || p.amount || 0);
@@ -1482,13 +1505,19 @@ const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, items, taxAmo
                                     ? `${currencySymbol}${displayReceivedBase.toFixed(2)}`
                                     : `${displayCurrencySymbol}${displayReceivedOriginal.toFixed(2)}`}
                               </span>
-                              <button
-                                 onClick={() => handleRemovePayment(p.id)}
-                                 className="p-1.5 rounded-full bg-red-50 border border-red-100 text-red-500 hover:bg-red-100 transition-colors"
-                                 aria-label="Eliminar forma de pago"
-                              >
-                                 <Trash2 size={14} strokeWidth={2.4} />
-                              </button>
+                              {isPreAppliedPayment ? (
+                                 <span className="rounded-full border border-emerald-100 bg-emerald-50 px-2 py-1 text-[8px] font-black uppercase tracking-wider text-emerald-600 md:text-[9px]">
+                                    Aplicado
+                                 </span>
+                              ) : (
+                                 <button
+                                    onClick={() => handleRemovePayment(p.id)}
+                                    className="p-1.5 rounded-full bg-red-50 border border-red-100 text-red-500 hover:bg-red-100 transition-colors"
+                                    aria-label="Eliminar forma de pago"
+                                 >
+                                    <Trash2 size={14} strokeWidth={2.4} />
+                                 </button>
+                              )}
                            </div>
                         </div>
                      );
@@ -1544,6 +1573,24 @@ const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, items, taxAmo
             <div className="flex-1 flex flex-col bg-white overflow-hidden min-h-0">
                {/* Payment Methods */}
                <div className="flex flex-wrap p-3 md:p-4 gap-2 md:gap-3 shrink-0 max-h-[150px] overflow-y-auto no-scrollbar">
+                  {preAppliedPaymentsSafe.map(payment => {
+                     const EntryIcon = getEntryIcon(payment);
+                     return (
+                        <div
+                           key={`preapplied-${payment.id}`}
+                           className="min-w-[calc(50%-0.25rem)] lg:min-w-[calc(33.333%-0.5rem)] xl:min-w-[120px] flex-1 py-2.5 md:py-3 rounded-2xl border-2 border-emerald-500 bg-emerald-50 flex flex-col items-center justify-center gap-1 text-emerald-700"
+                           aria-label={`EGO CASH aplicado: ${currencySymbol}${Number(payment.amount || 0).toFixed(2)}`}
+                        >
+                           <EntryIcon size={22} className="md:w-7 md:h-7" strokeWidth={2.4} />
+                           <span className="text-center font-black text-[9px] leading-tight md:text-[10px] uppercase tracking-widest">
+                              {getEntryLabel(payment)}
+                           </span>
+                           <span className="text-[8px] font-black tabular-nums md:text-[9px]">
+                              {currencySymbol}{Number(payment.amount || 0).toFixed(2)} · APLICADO
+                           </span>
+                        </div>
+                     );
+                  })}
                   {configuredMethods.length === 0 && <p role="status" className="w-full p-3 text-sm text-gray-600">No hay formas de pago habilitadas.</p>}
                   {configuredMethods.map(method => {
                      const methodRuntimeType = resolvePaymentMethodTypeForRuntime(method.type, method.label, method.id);
