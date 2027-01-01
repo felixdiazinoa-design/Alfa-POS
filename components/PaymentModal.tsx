@@ -1,7 +1,7 @@
 import { recordCheckoutDiagnostic } from '../services/CheckoutDiagnostics';
 import { allowsDefaultPaymentMethods } from '../utils/erpPaymentMethods';
 
-import React, { useState, useEffect, useLayoutEffect, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
    X, CreditCard, Banknote, QrCode, CheckCircle2,
    Trash2, Plus, Wallet, Printer, Mail, ShieldAlert,
@@ -85,6 +85,8 @@ interface PaymentModalProps {
     * eliminar desde el modal: el cajero las quita en el ticket con "Quitar canje".
     */
    preAppliedPayments?: PaymentEntry[];
+   /** Método sugerido desde la pantalla de venta (se aplica al abrir el modal). */
+   initialMethodType?: PaymentMethod;
 }
 
 type ResolvedPaymentMethod = {
@@ -256,7 +258,7 @@ type GatewayProgressOverlayState = {
 
 import SupervisorAuthModal from './SupervisorAuthModal';
 
-const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, items, taxAmount = 0, currencySymbol, config, onClose, onConfirm, themeColor, customer, isDelinquent, users, isMaster, currentUser, roles, isRestaurantMode, isInstallmentPayment = false, preAppliedPayments }) => {
+const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, items, taxAmount = 0, currencySymbol, config, onClose, onConfirm, themeColor, customer, isDelinquent, users, isMaster, currentUser, roles, isRestaurantMode, isInstallmentPayment = false, preAppliedPayments, initialMethodType }) => {
    markRenderStart('PAYMENT_MODAL');
    useLayoutEffect(() => markRenderEnd('PAYMENT_MODAL'));
    const preAppliedPaymentsSafe = useMemo(
@@ -270,6 +272,7 @@ const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, items, taxAmo
    const hasPreAppliedPayments = preAppliedPaymentsSafe.length > 0;
    const [payments, setPayments] = useState<PaymentEntry[]>(() => preAppliedPaymentsSafe.map(payment => ({ ...payment })));
    const [activeMethodKey, setActiveMethodKey] = useState<string>('');
+   const initialMethodPreferenceAppliedRef = useRef(false);
    const [inputAmount, setInputAmount] = useState<string>('');
    const [isSuccessScreen, setIsSuccessScreen] = useState(false);
    const [completedTransaction, setCompletedTransaction] = useState<Transaction | null>(null);
@@ -444,6 +447,15 @@ const UnifiedPaymentModal: React.FC<PaymentModalProps> = ({ total, items, taxAmo
          setActiveMethodKey(configuredMethods[0].key);
       }
    }, [configuredMethods, activeMethodKey]);
+
+   useEffect(() => {
+      if (initialMethodPreferenceAppliedRef.current) return;
+      if (configuredMethods.length === 0) return;
+      initialMethodPreferenceAppliedRef.current = true;
+      if (!initialMethodType) return;
+      const preferred = configuredMethods.find(method => method.type === initialMethodType);
+      if (preferred) setActiveMethodKey(preferred.key);
+   }, [configuredMethods, initialMethodType]);
 
    useEffect(() => {
       if (remaining > 0) {

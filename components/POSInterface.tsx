@@ -4,7 +4,7 @@ import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallba
 import { Capacitor } from '@capacitor/core';
 import {
    Search, Trash2, MoreVertical,
-   CreditCard, User, Tag, Grid, Save,
+   CreditCard, Banknote, User, Tag, Grid, Save,
    Settings, Users, History, Wallet,
    UserPlus, PlusCircle, X, Percent, ArrowLeft, ChevronLeft, ChevronRight,
    Scale as ScaleIcon, PauseCircle, LogOut, Minus, Plus, Edit3,
@@ -24,8 +24,9 @@ import {
    DeviceRole, DeviceFormFactor, DeviceOrientation,
    Customer, Product, CartItem, Transaction, ParkedTicket, Warehouse, NCFType, FiscalDocumentCode,
    PaymentEntry, Table, Reservation, ReservationAdvancePayment, ZReport, Room, Permission, ProductPrice, RedeemedCouponRef, ProductVariant,
-   OrderServiceType, CashMovement, CashMovementMeta, LoyaltyRedemption
+   OrderServiceType, CashMovement, CashMovementMeta, LoyaltyRedemption, PaymentMethod
 } from '../types';
+import { allowsDefaultPaymentMethods } from '../utils/erpPaymentMethods';
 import { hasProductPromotion } from '../utils/promotionEngine';
 import { getDefaultFiscalProvider, getEffectiveFiscalComplianceConfig, getFiscalReserveAlert, isTerminalFiscalReceiptRequired, mapElectronicFiscalCodeToLegacy, resolveCreditNoteFiscalCode, resolveSaleFiscalCode } from '../utils/fiscal/fiscalHelpers';
 import { calculateTransactionTaxSummary } from '../utils/taxSummary';
@@ -79,6 +80,7 @@ import { syncManager } from '../services/sync/SyncManager';
 import { isSyncFeatureEnabled } from '../services/sync/SyncFeatureFlags';
 import { requestJson } from '../services/network/httpClient';
 import ProductTableSupermarket from './ProductTableSupermarket';
+import './cobroFoco.css';
 import { countPendingLoyaltyOperations } from '../utils/loyaltyOutbox';
 import LoyaltySyncPanel from './LoyaltySyncPanel';
 import CardReaderModal from './CardReaderModal';
@@ -2076,6 +2078,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    ]);
 
    const isMobile = useIsMobile(isTabletProfile ? 900 : 768);
+   const isNarrowCobroViewport = useIsMobile(1180);
+   const useCobroFocoLayout = isRetailMode && !isMobile && !isNarrowCobroViewport && !isOrderTakerMode && !isKioskMode;
    const tariffSelectorRef = useRef<HTMLDivElement>(null);
 
    const userPermissions = useMemo(() => {
@@ -2356,6 +2360,24 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    const [erpReachable, setErpReachable] = useState(true);
    const [showSplitModal, setShowSplitModal] = useState(false);
    const [showPaymentModal, setShowPaymentModal] = useState(false);
+   const [preferredPaymentMethodType, setPreferredPaymentMethodType] = useState<PaymentMethod | null>(null);
+   const checkoutPaymentMethods = useMemo<Array<{ id: string; name: string; type: PaymentMethod; isEnabled?: boolean }>>(() => {
+      const configured = (config.paymentMethods || [])
+         .filter(method => method.isEnabled)
+         .map(method => ({
+            id: method.id,
+            name: method.name || method.id,
+            type: method.type,
+            isEnabled: method.isEnabled,
+         }));
+      if (configured.length > 0) return configured;
+      if (!allowsDefaultPaymentMethods(config)) return [];
+      return [
+         { id: 'CASH', name: 'Efectivo', type: 'CASH' as PaymentMethod, isEnabled: true },
+         { id: 'CARD', name: 'Tarjeta', type: 'CARD' as PaymentMethod, isEnabled: true },
+         { id: 'QR', name: 'Digital', type: 'QR' as PaymentMethod, isEnabled: true },
+      ];
+   }, [config.paymentMethods, config.paymentMethodsSource]);
 
    // Canje EGO Club del ticket actual (ya autorizado por el ERP).
    const [loyaltyRedemption, setLoyaltyRedemption] = useState<LoyaltyRedemption | null>(null);
@@ -4574,6 +4596,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    const serviceCharge = tipsConfig?.serviceCharge;
    const isRecoveredUberOrder = isUberRecoveredReservation(activeRecoveredReservation);
    const effectiveOrderServiceType: OrderServiceType = isRecoveredUberOrder ? 'DELIVERY' : orderServiceType;
+   const serviceTypeLabel = effectiveOrderServiceType === 'DINE_IN' ? 'En local' : effectiveOrderServiceType === 'TAKEOUT' ? 'Para llevar' : 'Delivery';
    const appliedServiceTaxPolicy = useMemo(
       () => resolveAppliedServiceTaxPolicy(config, activeTerminalConfig, effectiveOrderServiceType),
       [config.serviceTaxPolicies, config.service_tax_policies, config.tipsConfig, activeTerminalConfig, effectiveOrderServiceType],
@@ -7891,6 +7914,113 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             />
          )}
 
+         {useCobroFocoLayout && (
+            <aside className="pos-c-rail" aria-label="Cobro en foco">
+               <div className="pos-c-rail-brand">
+                  <div className="pos-c-rail-logo">A</div>
+                  <div className="pos-c-rail-brand-copy">
+                     <span className="pos-c-rail-brand-name">ALFA POS</span>
+                     <span className="pos-c-rail-brand-sub">VENTA</span>
+                  </div>
+               </div>
+               <div className="pos-c-rail-user">
+                  <div className="pos-c-rail-avatar">
+                     {currentUser.photo ? <img src={currentUser.photo} alt={currentUser.name} className="h-full w-full object-cover" /> : String(currentUser.name || 'C').charAt(0).toUpperCase()}
+                  </div>
+                  <div className="pos-c-rail-user-copy">
+                     <span className="pos-c-rail-user-name">{currentUser.name}</span>
+                     <span className="pos-c-rail-user-meta">Cajero · {terminalDisplayLabel}</span>
+                  </div>
+                  <span className="pos-c-online-dot" />
+               </div>
+               <div className="pos-c-rail-progress">
+                  <span className="pos-c-rail-label">Progreso del cobro</span>
+                  <div className={`pos-c-step ${processedCart.length > 0 ? 'done' : 'active'}`}>
+                     <span className="pos-c-step-dot">{processedCart.length > 0 ? <Check size={13} strokeWidth={2.8} /> : '1'}</span>
+                     <span className="pos-c-step-label">Ticket</span>
+                  </div>
+                  <div className="pos-c-step-line" />
+                  <div className={`pos-c-step ${selectedCustomer ? 'done' : processedCart.length > 0 ? 'active' : ''}`}>
+                     <span className="pos-c-step-dot">{selectedCustomer ? <Check size={13} strokeWidth={2.8} /> : '2'}</span>
+                     <span className="pos-c-step-label">Cliente</span>
+                  </div>
+                  <div className="pos-c-step-line" />
+                  <div className={`pos-c-step ${selectedCustomer && processedCart.length > 0 ? 'active' : ''}`}>
+                     <span className="pos-c-step-dot">3</span>
+                     <span className="pos-c-step-label">Cobro</span>
+                  </div>
+               </div>
+               <div className="pos-c-rail-actions">
+                  <span className="pos-c-rail-label">Acciones</span>
+                  <div className="pos-c-context-grid">
+                     <button
+                        type="button"
+                        data-testid="pos-c-rail-seller"
+                        onClick={() => openSellerPicker({ mode: 'TICKET' })}
+                        title={ticketSellerId ? `Vendedor del ticket: ${ticketSellerLabel}` : 'Asignar vendedor al ticket'}
+                        className="pos-c-context-tile pos-c-context-teal"
+                     >
+                        <Users size={24} strokeWidth={2.5} aria-hidden="true" />
+                        <span>VENDEDOR</span>
+                     </button>
+                     <button
+                        type="button"
+                        data-testid="pos-c-rail-customer"
+                        onClick={onOpenCustomers}
+                        title={selectedCustomer ? `Cliente del ticket: ${selectedCustomer.name}` : 'Asignar cliente al ticket'}
+                        className="pos-c-context-tile pos-c-context-blue"
+                     >
+                        <UserPlus size={24} strokeWidth={2.5} aria-hidden="true" />
+                        <span>CLIENTE</span>
+                     </button>
+                     <button
+                        type="button"
+                        data-testid="pos-c-rail-cart"
+                        onClick={() => setRightSidebarTab('CART')}
+                        title={`Ticket actual${cartQuantity > 0 ? ` (${cartQuantity})` : ''}`}
+                        className="pos-c-context-tile pos-c-context-rose"
+                     >
+                        <ShoppingBag size={24} strokeWidth={2.5} aria-hidden="true" />
+                        <span>CARRITO</span>
+                        {cartQuantity > 0 && <span className="pos-c-context-badge">{cartQuantity}</span>}
+                     </button>
+                     <button
+                        type="button"
+                        data-testid="pos-c-rail-service"
+                        onClick={() => handleGridAction('TAKEOUT')}
+                        title={`Tipo de servicio: ${serviceTypeLabel}`}
+                        className="pos-c-context-tile pos-c-context-violet"
+                     >
+                        <Building2 size={24} strokeWidth={2.5} aria-hidden="true" />
+                        <span>SERVICIO</span>
+                     </button>
+                  </div>
+                  <div className="pos-c-rail-other">
+                     <ActionGrid
+                        actionRegion="other"
+                        orientation="horizontal"
+                        onAction={handleGridAction}
+                        config={config}
+                        parkedTicketsCount={parkedTickets.length}
+                        isReturnMode={isReturnMode}
+                        hasCartItems={cart.length > 0}
+                        globalDiscountValue={globalDiscount.value}
+                        showLogout={false}
+                        allowWaitList={!activeTable}
+                        hideFinancialClosings={isOrderTakerMode}
+                     />
+                  </div>
+               </div>
+               <div className="pos-c-rail-bottom">
+                  <div className="pos-c-rail-bottom-row">
+                     <span className="pos-c-online"><span className="pos-c-online-dot" />{typeof navigator === 'undefined' || navigator.onLine !== false ? 'EN LÍNEA' : 'SIN CONEXIÓN'}</span>
+                     <span className="pos-c-rail-bottom-meta">{syncState.pendingCount > 0 ? `${syncState.pendingCount} pendientes` : '0 pendientes'}</span>
+                  </div>
+                  <span className="pos-c-rail-bottom-meta">Jornada abierta · {!isFiscalModeDisabled && fiscalStatus.type ? fiscalStatus.type : 'Fiscal'} · {terminalDisplayLabel}</span>
+               </div>
+            </aside>
+         )}
+
          {/* LEFT AREA: PRODUCTS */}
          <div className={`flex-1 min-h-0 flex flex-col min-w-0 bg-gray-50 transition-all duration-300 ${isMobile && mobileView === 'TICKET' ? 'hidden' : 'flex'} ${isRetailMode ? '!hidden' : ''}`}>
             <header data-search-open={compactSearchOpen || Boolean(searchTerm) ? 'true' : 'false'} className="pos-catalog-header bg-white px-3 md:px-8 py-2 md:py-4 border-b border-gray-200 flex flex-wrap items-center gap-1.5 md:gap-6 shadow-sm z-10 shrink-0">
@@ -8290,7 +8420,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          </div >
 
          {/* RIGHT SIDEBAR: CURRENT TICKET */}
-         <div className={`pos-ticket-sidebar ${!isMobile && !isRetailMode ? 'w-96 shrink-0' : 'w-full'} h-full min-h-0 bg-white border-l border-gray-200 shadow-2xl flex flex-col z-20 transition-all duration-300 ${isMobile && mobileView === 'PRODUCTS' && !isRetailMode ? 'hidden' : 'flex'}`}>
+         <div className={`pos-ticket-sidebar ${!isMobile && !isRetailMode ? 'w-96 shrink-0' : 'w-full'} h-full min-h-0 bg-white border-l border-gray-200 shadow-2xl flex flex-col z-20 transition-all duration-300 ${isMobile && mobileView === 'PRODUCTS' && !isRetailMode ? 'hidden' : 'flex'} ${useCobroFocoLayout ? 'pos-c-retail' : ''}`}>
 
             {/* MOBILE HEADER */}
             < div className={`${isMobile ? 'flex' : 'hidden'} px-4 py-3 border-b border-gray-100 bg-white flex-col gap-3 shrink-0`} >
@@ -8450,13 +8580,15 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             {/* DESKTOP: marca + mesa/comensales bajo el logo; retail: busqueda al centro; botones carrito/acciones alineados a la derecha (como APK 1.0.300) */}
             <div className={`pos-ticket-heading ${isMobile ? 'hidden' : 'flex'} px-5 py-3 border-b border-gray-100 bg-gray-50/50 flex-col gap-3 shrink-0 flex-none ${activeTable ? 'border-l-4 border-l-blue-500' : ''}`} >
                <div data-testid="desktop-ticket-toolbar" className="flex w-full flex-wrap items-center justify-between gap-1">
+                  {!useCobroFocoLayout && (
                   <div className="flex min-w-0 shrink-0 items-center justify-start">
                      {renderCashierIdentity(!isRetailMode)}
                   </div>
+                  )}
 
                   {/* RETAIL MODE SEARCH BAR */}
                   {isRetailMode && (
-                     <div className="relative mx-auto min-w-0 max-w-2xl flex-1 group">
+                     <div className={`relative mx-auto min-w-0 flex-1 group ${useCobroFocoLayout ? 'max-w-none' : 'max-w-2xl'}`}>
                         <button
                            type="button"
                            onClick={() => handleRetailSearchSubmit()}
@@ -8551,6 +8683,18 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      </div>
                   )}
 
+                  {useCobroFocoLayout && (
+                     <div className="pos-c-status ml-auto flex shrink-0 items-center gap-1.5">
+                        <span className="pos-c-chip pos-c-chip-blue">{cartQuantity} {cartQuantity === 1 ? 'artículo' : 'artículos'}</span>
+                        <span className="pos-c-chip">{serviceTypeLabel}</span>
+                        {!isOrderTakerMode && !isFiscalModeDisabled && fiscalStatus.type && (
+                           <span className="pos-c-chip pos-c-chip-fiscal">{fiscalStatus.type}</span>
+                        )}
+                        <span className="pos-c-chip pos-c-chip-green"><span className="pos-c-chip-dot" />{typeof navigator === 'undefined' || navigator.onLine !== false ? 'EN LÍNEA' : 'OFFLINE'}</span>
+                     </div>
+                  )}
+
+                  {!useCobroFocoLayout && (
                   <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
                      {cart.length > 0 && (
                         <button
@@ -8732,6 +8876,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      )}
                      {!isKioskMode && <OrderServiceTypeButton value={effectiveOrderServiceType} onClick={() => handleGridAction('TAKEOUT')} />}
                   </div>
+                  )}
                </div>
 
                {activeTable && (
@@ -8782,7 +8927,10 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
 
                {
                   selectedCustomer ? (
-                     <div className="flex items-center gap-3 mb-4 p-3 bg-blue-50/50 rounded-xl border border-blue-100 animate-in slide-in-from-top-2">
+                     <div
+                        className="flex items-center gap-3 mb-4 p-3 bg-blue-50/50 rounded-xl border border-blue-100 animate-in slide-in-from-top-2"
+                        style={useCobroFocoLayout ? { display: 'none' } : undefined}
+                     >
                         {resolveCustomerImageSrc(selectedCustomer) ? (
                            <img
                               src={resolveCustomerImageSrc(selectedCustomer)}
@@ -8901,20 +9049,60 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                </div>
             ) : isRetailMode ? (
                // SUPERMARKET MODE (DENSE TABLE)
-               <ProductTableSupermarket
-                  cart={processedCart}
-                  config={config}
-                  taxIncluded={isTaxIncluded}
-                  currencySymbol={baseCurrency.symbol}
-                  lastAddedCartId={lastAddedCartId}
-                  onRemoveItem={(cartId) => updateCartItem(null, cartId)}
-                  onDuplicateItem={duplicateCartLine}
-                  onLineDiscount={(cartId) => setLineDiscountCartId(cartId)}
-                  onAssignSeller={(cartId) => openSellerPicker({ mode: 'LINE', cartId })}
-                  onChangeQuantity={changeCartLineQuantity}
-                  resolveSellerName={resolveSalespersonLabel}
-                  containerStyle={isMobile ? bottomAwareScrollStyle : undefined}
-               />
+               useCobroFocoLayout ? (
+                  <div className="pos-c-ticket-area">
+                     <div className="pos-c-ticket-head">
+                        <div className="pos-c-ticket-title-row">
+                           <span className="pos-c-ticket-title">Ticket</span>
+                           <span className="pos-c-ticket-count">{cartQuantity} {cartQuantity === 1 ? 'artículo' : 'artículos'}</span>
+                        </div>
+                        <div className="pos-c-ticket-head-right">
+                           <span className="pos-c-ticket-context"><Building2 size={13} strokeWidth={2.2} /> {serviceTypeLabel}</span>
+                           {cart.length > 0 && (
+                              <button
+                                 type="button"
+                                 onClick={handleClearFreshCartItems}
+                                 disabled={!hasClearableFreshItems}
+                                 aria-label="Borrar artículos nuevos del ticket"
+                                 title={hasClearableFreshItems ? 'Borrar artículos nuevos' : 'No hay artículos nuevos para borrar'}
+                                 className="pos-c-ticket-trash"
+                              >
+                                 <Trash2 size={16} />
+                              </button>
+                           )}
+                        </div>
+                     </div>
+                     <ProductTableSupermarket
+                        cart={processedCart}
+                        config={config}
+                        taxIncluded={isTaxIncluded}
+                        currencySymbol={baseCurrency.symbol}
+                        lastAddedCartId={lastAddedCartId}
+                        onRemoveItem={(cartId) => updateCartItem(null, cartId)}
+                        onDuplicateItem={duplicateCartLine}
+                        onLineDiscount={(cartId) => setLineDiscountCartId(cartId)}
+                        onAssignSeller={(cartId) => openSellerPicker({ mode: 'LINE', cartId })}
+                        onChangeQuantity={changeCartLineQuantity}
+                        resolveSellerName={resolveSalespersonLabel}
+                        compact
+                     />
+                  </div>
+               ) : (
+                  <ProductTableSupermarket
+                     cart={processedCart}
+                     config={config}
+                     taxIncluded={isTaxIncluded}
+                     currencySymbol={baseCurrency.symbol}
+                     lastAddedCartId={lastAddedCartId}
+                     onRemoveItem={(cartId) => updateCartItem(null, cartId)}
+                     onDuplicateItem={duplicateCartLine}
+                     onLineDiscount={(cartId) => setLineDiscountCartId(cartId)}
+                     onAssignSeller={(cartId) => openSellerPicker({ mode: 'LINE', cartId })}
+                     onChangeQuantity={changeCartLineQuantity}
+                     resolveSellerName={resolveSalespersonLabel}
+                     containerStyle={isMobile ? bottomAwareScrollStyle : undefined}
+                  />
+               )
             ) : (
                // STANDARD RESTAURANT/RETAIL LIST
                <>
@@ -9256,12 +9444,108 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             )}
 
             {/* Sidebar Footer */}
-            <div className={`pos-ticket-footer flex-none bg-white border-t border-gray-200 p-4 shadow-inner ${isRetailMode ? 'supermarket-footer' : 'space-y-3'} ${isMobile ? 'hidden' : ''}`}>
+            <div className={`pos-ticket-footer flex-none bg-white border-t border-gray-200 p-4 shadow-inner ${isRetailMode ? 'supermarket-footer' : 'space-y-3'} ${isMobile ? 'hidden' : ''} ${useCobroFocoLayout ? 'pos-c-checkout-col' : ''}`}>
                {/* DESKTOP FOOTER CONTENT (UNCHANGED) */}
                {
                   isRetailMode ? (
                      // --- RETAIL MODE FOOTER (HORIZONTAL) ---
                      <>
+                        {useCobroFocoLayout && (
+                           <>
+                              <section className="pos-c-client" aria-label="Cliente del ticket">
+                                 <div className="pos-c-client-head">
+                                    <span className="pos-c-client-label">Cliente</span>
+                                    <div className="pos-c-client-head-right">
+                                       {selectedCustomer && egoClubTierLabel && (
+                                          <span className={`pos-c-client-tier ${getTierBadgeClass(selectedCustomer.tier)}`}>{egoClubTierLabel}</span>
+                                       )}
+                                       {selectedCustomer && (
+                                          <button
+                                             type="button"
+                                             onClick={() => onSelectCustomer(null)}
+                                             className="pos-c-client-remove"
+                                             title="Quitar cliente del ticket"
+                                             aria-label="Quitar cliente del ticket"
+                                          >
+                                             <X size={13} />
+                                          </button>
+                                       )}
+                                    </div>
+                                 </div>
+                                 {selectedCustomer ? (
+                                    <>
+                                       <div className="pos-c-client-main">
+                                          <button
+                                             type="button"
+                                             className="pos-c-client-person"
+                                             onClick={onOpenCustomers}
+                                             title="Cambiar cliente"
+                                          >
+                                             {resolveCustomerImageSrc(selectedCustomer) ? (
+                                                <img src={resolveCustomerImageSrc(selectedCustomer)!} alt={selectedCustomer.name} className="h-full w-full rounded-full object-cover" />
+                                             ) : (
+                                                <span className="pos-c-client-avatar-initial">{selectedCustomer.name.substring(0, 2).toUpperCase()}</span>
+                                             )}
+                                             <span className="pos-c-client-copy">
+                                                <span className="pos-c-client-name">{selectedCustomer.name}</span>
+                                                <span className="pos-c-client-phone">{selectedCustomer.phone || selectedCustomer.taxId || 'Sin teléfono'}</span>
+                                             </span>
+                                          </button>
+                                          {(selectedCustomer.loyaltyPoints || 0) > 0 && (
+                                             isEgoClubEnabled(config) && loyaltyRedeemAvailable && !hasReturnLines ? (
+                                                <button
+                                                   type="button"
+                                                   className="pos-c-client-points"
+                                                   onClick={() => setShowLoyaltyRedeemModal(true)}
+                                                   title="Canjear puntos EGO Club"
+                                                >
+                                                   <Coins size={14} /> {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} pts
+                                                </button>
+                                             ) : (
+                                                <span className="pos-c-client-points">
+                                                   <Coins size={14} /> {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} pts
+                                                </span>
+                                             )
+                                          )}
+                                       </div>
+                                       <div className="pos-c-client-meta">
+                                          <span>Vendedor · <b>{ticketSellerLabel || 'Sin asignar'}</b></span>
+                                          {isDelinquent && <span className="pos-c-client-warning">Crédito bloqueado</span>}
+                                       </div>
+                                       <div className="pos-c-client-actions">
+                                          {loyaltyRedemptionApplied > 0 && (
+                                             <button
+                                                type="button"
+                                                onClick={() => setLoyaltyRedemption(null)}
+                                                className="pos-c-client-action pos-c-client-action-danger"
+                                                title="Quitar el canje del ticket"
+                                             >
+                                                <X size={13} /> Quitar canje
+                                             </button>
+                                          )}
+                                          <button
+                                             type="button"
+                                             onClick={openRecoverReservationForSelectedCustomer}
+                                             className="pos-c-client-action"
+                                             title="Ver reservas activas del cliente"
+                                          >
+                                             <QrCode size={13} /> Res. {selectedCustomerActiveReservationsCount}
+                                          </button>
+                                       </div>
+                                    </>
+                                 ) : (
+                                    <button type="button" className="pos-c-client-empty" onClick={onOpenCustomers}>
+                                       <UserPlus size={17} /> Asignar cliente
+                                    </button>
+                                 )}
+                              </section>
+                              <div className="pos-c-checkout-head">
+                                 <span className="pos-c-checkout-title">Cobro</span>
+                                 <span className="pos-c-checkout-step">PASO 3 DE 3</span>
+                              </div>
+                           </>
+                        )}
+                        {!useCobroFocoLayout && (
                         <div className="supermarket-footer-secondary min-w-0">
                            <ActionGrid
                               actionRegion="other"
@@ -9277,6 +9561,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                               hideFinancialClosings={isOrderTakerMode}
                            />
                         </div>
+                        )}
                         <SupermarketTicketSummary
                            symbol={baseCurrency.symbol}
                            subtotal={cartSubtotal}
@@ -9291,6 +9576,53 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            onOpenSync={() => setShowLoyaltySyncPanel(true)}
                         />
                         <div className="supermarket-checkout">
+                           {useCobroFocoLayout && checkoutPaymentMethods.length > 0 && (
+                              <div className="pos-c-pay-section">
+                                 <span className="pos-c-pay-label">Método de pago</span>
+                                 <div className="pos-c-pay-grid">
+                                    {checkoutPaymentMethods.map((method) => {
+                                       const MethodIcon = method.type === 'CASH'
+                                          ? Banknote
+                                          : method.type === 'QR'
+                                             ? QrCode
+                                             : method.type === 'WALLET'
+                                                ? Wallet
+                                                : method.type === 'ADVANCE'
+                                                   ? Coins
+                                                   : method.type === 'OTHER'
+                                                      ? Split
+                                                      : CreditCard;
+                                       const tone = method.type === 'CASH'
+                                          ? 'green'
+                                          : method.type === 'QR'
+                                             ? 'orange'
+                                             : method.type === 'WALLET' || method.type === 'ADVANCE'
+                                                ? 'violet'
+                                                : method.type === 'CARD' || method.type === 'CREDIT' || method.type === 'STORE_CREDIT'
+                                                   ? 'blue'
+                                                   : 'slate';
+                                       const selected = (preferredPaymentMethodType || checkoutPaymentMethods[0]?.type) === method.type;
+                                       return (
+                                          <button
+                                             key={method.id}
+                                             type="button"
+                                             onClick={() => setPreferredPaymentMethodType(method.type)}
+                                             className={`pos-c-pay-tile pos-c-pay-${tone}${selected ? ' is-selected' : ''}`}
+                                             title={`Usar ${method.name} al cobrar`}
+                                             aria-pressed={selected}
+                                          >
+                                             <MethodIcon size={22} strokeWidth={2.3} aria-hidden="true" />
+                                             <span>{method.name}</span>
+                                             {selected && <span className="pos-c-pay-check"><Check size={10} strokeWidth={3} /></span>}
+                                          </button>
+                                       );
+                                    })}
+                                 </div>
+                              </div>
+                           )}
+                           {useCobroFocoLayout && (
+                              <span className="pos-c-options-label">Opciones de cobro</span>
+                           )}
                            <ActionGrid
                               actionRegion="ticket"
                               orientation="horizontal"
@@ -9637,7 +9969,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                onConfirm={handleSplitConfirm}
             />
          )}
-         {showPaymentModal && <UnifiedPaymentModal total={amountBeforeRedemption} items={cart} taxAmount={nextPaymentFractionPart && cartTotal > 0 ? cartTax * (amountDueNow / cartTotal) : cartTax} currencySymbol={baseCurrency.symbol} config={config} preAppliedPayments={loyaltyCashPaymentsForCheckout} onClose={() => {
+         {showPaymentModal && <UnifiedPaymentModal total={amountBeforeRedemption} items={cart} taxAmount={nextPaymentFractionPart && cartTotal > 0 ? cartTax * (amountDueNow / cartTotal) : cartTax} currencySymbol={baseCurrency.symbol} config={config} initialMethodType={preferredPaymentMethodType || undefined} preAppliedPayments={loyaltyCashPaymentsForCheckout} onClose={() => {
             recordCheckoutDiagnostic('PAYMENT_CLOSE');
             setShowPaymentModal(false);
             if (returnToTableMapAfterPayment && onOpenTableMap) {

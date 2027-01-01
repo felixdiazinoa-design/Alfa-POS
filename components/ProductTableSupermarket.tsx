@@ -21,6 +21,8 @@ interface ProductTableSupermarketProps {
     resolveSellerName?: (salespersonId?: string | null) => string;
     containerStyle?: CSSProperties;
     taxIncluded?: boolean;
+    /** Layout Cobro en foco: oculta las columnas de variante y las resume bajo la descripción. */
+    compact?: boolean;
 }
 
 type VariantParts = { color: string; size: string; material: string; extra: string[] };
@@ -61,7 +63,8 @@ const ProductTableSupermarket: React.FC<ProductTableSupermarketProps> = ({
     onChangeQuantity,
     resolveSellerName,
     containerStyle,
-    taxIncluded = false
+    taxIncluded = false,
+    compact = false
 }) => {
     const [highlightedId, setHighlightedId] = useState<string | null>(null);
     const [openActionsId, setOpenActionsId] = useState<string | null>(null);
@@ -94,21 +97,25 @@ const ProductTableSupermarket: React.FC<ProductTableSupermarketProps> = ({
             className="flex-1 min-h-0 overflow-auto custom-scrollbar bg-white scroll-smooth relative"
             style={containerStyle}
         >
-            <table className="supermarket-ticket-table w-full text-left border-collapse table-fixed">
+            <table className={`supermarket-ticket-table w-full text-left border-collapse table-fixed ${compact ? 'supermarket-ticket-table--compact' : ''}`}>
                 <thead className="bg-[#F4F7F6] sticky top-0 z-10 text-[9px] text-[#6C7F80] font-black tracking-[0.1em] uppercase">
                     <tr>
                         {/* Los anchos van en línea: Tailwind no genera clases como
                             w-[30%] para esta tabla, así que la descripción se comía
                             todo el espacio sobrante y abría un hueco antes de Color. */}
-                        <th className="px-2 py-2 text-center text-[#132124]" style={{ width: '56px' }}>Cant</th>
-                        <th className="px-2 py-2" style={{ width: '30%' }}>Descripción</th>
-                        <th className="px-2 py-2" style={{ width: '13%' }}>Color</th>
-                        <th className="px-2 py-2" style={{ width: '8%' }}>Talla</th>
-                        <th className="px-2 py-2" style={{ width: '13%' }}>Material</th>
-                        <th className="px-2 py-2 text-right" style={{ width: '11%' }}>Precio<span className="block text-[8px] tracking-normal font-medium normal-case">Unitario</span></th>
-                        <th className="px-2 py-2 text-right" style={{ width: '9%' }}>ITBIS<span className="block text-[8px] tracking-normal font-medium normal-case">{taxIncluded ? 'Incluido' : 'Línea'}</span></th>
-                        <th className="px-2 py-2 text-right text-[#132124]" style={{ width: '11%' }}>Total</th>
-                        <th className="px-1 py-2 text-center" style={{ width: '52px' }}>Acciones</th>
+                        <th className="px-2 py-2 text-center text-[#132124]" style={{ width: compact ? '50px' : '56px' }}>Cant</th>
+                        <th className="px-2 py-2" style={{ width: compact ? 'auto' : '30%' }}>Descripción</th>
+                        {!compact && (
+                           <>
+                              <th className="px-2 py-2" style={{ width: '13%' }}>Color</th>
+                              <th className="px-2 py-2" style={{ width: '8%' }}>Talla</th>
+                              <th className="px-2 py-2" style={{ width: '13%' }}>Material</th>
+                           </>
+                        )}
+                        <th className="px-2 py-2 text-right" style={{ width: compact ? '88px' : '11%' }}>Precio<span className="block text-[8px] tracking-normal font-medium normal-case">Unitario</span></th>
+                        <th className="px-2 py-2 text-right" style={{ width: compact ? '76px' : '9%' }}>ITBIS<span className="block text-[8px] tracking-normal font-medium normal-case">{taxIncluded ? 'Incluido' : 'Línea'}</span></th>
+                        <th className="px-2 py-2 text-right text-[#132124]" style={{ width: compact ? '88px' : '11%' }}>Total</th>
+                        <th className="px-1 py-2 text-center" style={{ width: compact ? '58px' : '52px' }}>Acciones</th>
                     </tr>
                 </thead>
                 <tbody className="text-sm divide-y divide-[#EDF2F1]">
@@ -164,6 +171,11 @@ const ProductTableSupermarket: React.FC<ProductTableSupermarketProps> = ({
                                     {displayCode && (
                                         <span className="supermarket-code mt-0.5 block break-all text-[9px] text-[#8A9A99] font-mono">{displayCode}</span>
                                     )}
+                                    {compact && (variant.color || variant.size || variant.material) && (
+                                        <span className="supermarket-variant mt-0.5 block text-[9px] font-semibold text-[#6C7F80]">
+                                            {[variant.color, variant.size ? `Talla ${variant.size}` : '', variant.material].filter(Boolean).join(' · ')}
+                                        </span>
+                                    )}
                                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                                         {variant.extra.map((token, index) => (
                                             <span key={`${item.cartId}-extra-${index}`} className="inline-flex items-baseline gap-1 rounded border border-[#DEE7E6] bg-[#F4F7F6] px-1.5 py-0.5 text-[9px] font-black text-[#00877F]">
@@ -187,21 +199,25 @@ const ProductTableSupermarket: React.FC<ProductTableSupermarketProps> = ({
                                     </div>
                                 </td>
 
-                                <td className="px-2 py-2 align-top">
-                                    <span className="block truncate text-[10px] font-semibold text-[#1B3034]" title={variant.color || undefined}>
-                                        {variant.color || <span className="text-[#C3D0CF]">—</span>}
-                                    </span>
-                                </td>
-                                <td className="px-2 py-2 align-top">
-                                    <span className="block truncate text-[10px] font-semibold text-[#1B3034]" title={variant.size || undefined}>
-                                        {variant.size || <span className="text-[#C3D0CF]">—</span>}
-                                    </span>
-                                </td>
-                                <td className="px-2 py-2 align-top">
-                                    <span className="block truncate text-[10px] font-semibold text-[#1B3034]" title={variant.material || undefined}>
-                                        {variant.material || <span className="text-[#C3D0CF]">—</span>}
-                                    </span>
-                                </td>
+                                {!compact && (
+                                   <>
+                                      <td className="px-2 py-2 align-top">
+                                          <span className="block truncate text-[10px] font-semibold text-[#1B3034]" title={variant.color || undefined}>
+                                              {variant.color || <span className="text-[#C3D0CF]">—</span>}
+                                          </span>
+                                      </td>
+                                      <td className="px-2 py-2 align-top">
+                                          <span className="block truncate text-[10px] font-semibold text-[#1B3034]" title={variant.size || undefined}>
+                                              {variant.size || <span className="text-[#C3D0CF]">—</span>}
+                                          </span>
+                                      </td>
+                                      <td className="px-2 py-2 align-top">
+                                          <span className="block truncate text-[10px] font-semibold text-[#1B3034]" title={variant.material || undefined}>
+                                              {variant.material || <span className="text-[#C3D0CF]">—</span>}
+                                          </span>
+                                      </td>
+                                   </>
+                                )}
 
                                 <td className="px-2 py-2 text-right text-[10px] font-semibold text-[#1B3034] tabular-nums whitespace-nowrap">
                                     {money(item.price)}
