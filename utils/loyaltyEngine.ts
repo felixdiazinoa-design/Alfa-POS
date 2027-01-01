@@ -1,4 +1,6 @@
-import { CartItem, BusinessConfig, Product, PaymentMethod } from '../types';
+import { CartItem, BusinessConfig, Product, PaymentMethod, TerminalConfig } from '../types';
+import { freezeAuthoritativeLineFiscalAmounts } from './fiscalBreakdown';
+import { getTierDefinition } from './egoClub';
 
 const LOYALTY_REDEEM_MARKERS = new Set([
     'LOYALTY',
@@ -22,38 +24,91 @@ export const isLoyaltyRedeemMethod = (
     );
 };
 
+export interface LoyaltyPointsPreviewInput {
+    items: CartItem[];
+    config: BusinessConfig;
+    customerTier?: string | null;
+    isTaxIncluded: boolean;
+    discountAmount: number;
+    terminalConfig?: TerminalConfig | null;
+    taxExempt?: boolean;
+    allowedTaxIds?: string[];
+    transactionNetAmount: number;
+    transactionTaxAmount: number;
+    transactionTotal: number;
+}
+
+export interface LoyaltyPointsPreview {
+    points: number;
+    eligibleBase: number;
+    earnRate: number;
+    tier: string | null;
+    netSubtotal: number;
+    onOfferNet: number;
+}
+
+const round2 = (value: number) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+
 /**
- * Calculates the total loyalty points earned for a given cart.
- * 
- * @param cart The list of items in the cart.
- * @param config The business configuration containing loyalty rules.
- * @returns The total integer points earned.
+ * La base del cashback es la del asiento del ERP: subtotal sin ITBIS menos las
+ * líneas en oferta o con descuento. La tasa se toma del nivel del socio. Así la
+ * vista previa y el abono real usan exactamente los mismos insumos; los medios de
+ * pago (wallet, tarjeta de regalo) no alteran los puntos según la política vigente.
  */
-export const calculatePointsEarned = (cart: CartItem[], config: BusinessConfig): number => {
-    if (!config.loyalty?.isEnabled) return 0;
+const isLineOnOffer = (item: CartItem): boolean => {
+    const discountAmount = Math.max(0, Number(item.discountAmount || 0));
+    const discountRate = Math.max(0, Number(item.discountRate || 0));
+    const adjustmentSource = String(item.adjustmentSource || '').toUpperCase();
+    return discountAmount > 0
+        || discountRate > 0
+        || Boolean(item.appliedPromotionId || item.appliedPromotionCode)
+        || adjustmentSource === 'PROMOTION'
+        || adjustmentSource === 'MANUAL_DISCOUNT';
+};
 
-    const { earnRate, excludedCategories } = config.loyalty;
-
-    let qualifyingTotal = 0;
-
-    for (const item of cart) {
-        // 1. Check Product Exclusion Flag
-        if (item.operationalFlags?.excludeFromLoyalty) continue;
-
-        // 2. Check Category Exclusion
-        if (excludedCategories && excludedCategories.includes(item.category)) continue;
-
-        // 3. Add to qualifying total (using price after discounts if applicable, or original price?)
-        // Usually points are awarded on the *paid* amount.
-        const itemTotal = item.price * item.quantity;
-        qualifyingTotal += itemTotal;
+/**
+ * Calcula la proyección de puntos del carrito con la regla autoritativa del ERP.
+ * Devuelve 0 si el cliente no es socio o si el programa está apagado; el monto
+ * final siempre lo confirma el asiento del servidor al completar la venta.
+ */
+export const calculateLoyaltyPointsPreview = (input: LoyaltyPointsPreviewInput): LoyaltyPointsPreview => {
+    const empty = { points: 0, eligibleBase: 0, earnRate: 0, tier: null, netSubtotal: 0, onOfferNet: 0 };
+    const { items, config, customerTier } = input;
+    if (!config.loyalty?.isEnabled || !customerTier || !Array.isArray(items) || items.length === 0) {
+        return empty;
     }
 
-    // Calculate points: (Total / 1 Unit) * EarnRate
-    // Example: Rate 0.1 (1 pt per $10). Total $100.
-    // Logic: If earnRate is "Points per Currency Unit", then Total * Rate.
-    // Example: $100 * 0.1 = 10 Points.
-    return Math.floor(qualifyingTotal * earnRate);
+    const tierDefinition = getTierDefinition(config, customerTier);
+    const tier = tierDefinition ? String(tierDefinition.id || '').toUpperCase() : null;
+    const earnRate = Number(tierDefinition?.earnUnitsPer100 || 0) / 100;
+    if (!tier || !(earnRate > 0)) return empty;
+
+    const frozenItems = freezeAuthoritativeLineFiscalAmounts(items, config, {
+        discountAmount: input.discountAmount,
+        isTaxIncluded: input.isTaxIncluded,
+        terminalConfig: input.terminalConfig,
+        taxExempt: input.taxExempt,
+        allowedTaxIds: input.allowedTaxIds,
+        transactionNetAmount: input.transactionNetAmount,
+        transactionTaxAmount: input.transactionTaxAmount,
+        transactionTotal: input.transactionTotal,
+    });
+    const netSubtotal = Number.isFinite(Number(input.transactionNetAmount))
+        ? round2(Number(input.transactionNetAmount))
+        : round2(frozenItems.reduce((sum, item) => sum + Number(item.netAmount || 0), 0));
+    const onOfferNet = round2(frozenItems.reduce((sum, item) => (
+        isLineOnOffer(item) ? sum + Math.max(0, Number(item.netAmount || 0)) : sum
+    ), 0));
+    const eligibleBase = Math.max(0, round2(netSubtotal - onOfferNet));
+
+    return {
+        points: Math.floor(eligibleBase * earnRate),
+        eligibleBase,
+        earnRate,
+        tier,
+        netSubtotal,
+        onOfferNet,
+    };
 };
 
 /**

@@ -402,7 +402,6 @@ const CustomerManagement: React.FC<CustomerManagementProps> = ({
          creditLimit: 0,
          currentDebt: 0,
          tags: [],
-         tier: 'BRONZE',
          requiresFiscalInvoice: false,
          prefersEmail: false,
          isTaxExempt: false,

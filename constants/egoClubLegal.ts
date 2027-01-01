@@ -25,7 +25,7 @@ export const EGO_CLUB_TERMS: LoyaltyLegalDocument = {
         '[MARCADOR] Texto pendiente de aprobación por el cliente.',
         'El programa acumula puntos sobre el monto elegible de cada compra, excluyendo impuestos, artículos en oferta, pagos con tarjeta de regalo y pagos con wallet.',
         'El nivel del socio se determina por el gasto anual acumulado y es resuelto por el ERP. El cierre anual es el 30 de junio.',
-        'Los puntos tienen vigencia según la configuración del programa y pueden canjearse a partir del mínimo de canje del nivel del socio.',
+        'El saldo acumulado de EgoCash no tiene fecha de vencimiento. Para canjear, el socio debe alcanzar el saldo mínimo de su nivel y puede usar desde 1 punto.',
         'Las devoluciones generan el reverso proporcional de los puntos devengados.',
     ],
 };

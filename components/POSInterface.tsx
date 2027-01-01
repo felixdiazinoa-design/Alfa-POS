@@ -56,7 +56,7 @@ import { focusSalesScannerInput } from '../utils/globalBarcodeCapture';
 import { transactionService } from '../services/transactionService';
 import { resolveTerminalDocumentSeriesId, validateTerminalSeries } from '../utils/seriesValidation';
 import { applyPromotions } from '../utils/promotionEngine';
-import { calculatePointsEarned, getPrimaryLoyaltyCard } from '../utils/loyaltyEngine';
+import { calculateLoyaltyPointsPreview, getPrimaryLoyaltyCard } from '../utils/loyaltyEngine';
 import { couponService } from '../utils/couponService';
 import { resolveScannedCouponCode } from '../utils/couponScan';
 import { calculateInventoryDeductions, resolveInventoryConsumptionMode, transferStockToCommitted } from '../utils/inventoryEngine';
@@ -5119,7 +5119,31 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       await handleCreateReservation(rows);
    };
 
-   const pointsEarned = useMemo(() => calculatePointsEarned(processedCart, config), [processedCart, config]);
+   const loyaltyPreview = useMemo(() => calculateLoyaltyPointsPreview({
+      items: processedCart,
+      config,
+      customerTier: selectedCustomer?.tier,
+      isTaxIncluded,
+      discountAmount,
+      terminalConfig: activeTerminalConfig,
+      taxExempt: isSelectedCustomerTaxExempt,
+      allowedTaxIds: appliedServiceTaxPolicy.taxIds,
+      transactionNetAmount: Math.round(((cartTotal - cartTax) + Number.EPSILON) * 100) / 100,
+      transactionTaxAmount: cartTax,
+      transactionTotal: cartTotal,
+   }), [
+      processedCart,
+      config,
+      selectedCustomer?.tier,
+      isTaxIncluded,
+      discountAmount,
+      activeTerminalConfig,
+      isSelectedCustomerTaxExempt,
+      appliedServiceTaxPolicy.taxIds,
+      cartTotal,
+      cartTax,
+   ]);
+   const pointsEarned = loyaltyPreview.points;
    const primaryLoyaltyCard = selectedCustomer ? getPrimaryLoyaltyCard(selectedCustomer) : undefined;
    const currentPoints = primaryLoyaltyCard?.pointsBalance || 0;
 

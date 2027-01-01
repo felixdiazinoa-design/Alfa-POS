@@ -15,7 +15,7 @@ const LoyaltySettings: React.FC<LoyaltySettingsProps> = ({ config, onUpdateConfi
         earnRate: 0.1, // Default: 1 point per $10 (0.1 points per $1)
         redeemRate: 1.0, // Default: 1 point = $1.00
         minRedemptionPoints: 10,
-        expirationMonths: 12,
+        expirationMonths: 0,
         excludedCategories: []
     });
 
@@ -24,7 +24,8 @@ const LoyaltySettings: React.FC<LoyaltySettingsProps> = ({ config, onUpdateConfi
     const handleSave = () => {
         onUpdateConfig({
             ...config,
-            loyalty: loyaltyConfig
+            // D2: el saldo EgoCash no vence según los Términos y Condiciones vigentes.
+            loyalty: { ...loyaltyConfig, expirationMonths: 0 }
         });
         onClose();
     };
@@ -138,14 +139,14 @@ const LoyaltySettings: React.FC<LoyaltySettingsProps> = ({ config, onUpdateConfi
                                 </div>
 
                                 <div>
-                                    <label className="block text-xs font-bold text-gray-500 uppercase mb-2">Mínimo para Canjear</label>
+                                    <label className="block text-xs font-bold text-gray-500 uppercase mb-2">Saldo mínimo para canjear</label>
                                     <input
                                         type="number"
                                         value={loyaltyConfig.minRedemptionPoints}
                                         onChange={(e) => setLoyaltyConfig({ ...loyaltyConfig, minRedemptionPoints: parseInt(e.target.value) })}
                                         className="w-full p-4 bg-gray-50 border border-gray-200 rounded-xl font-mono text-lg font-bold outline-none focus:ring-2 focus:ring-green-500"
                                     />
-                                    <p className="text-xs text-gray-400 mt-2">Puntos mínimos requeridos para usar en una compra.</p>
+                                    <p className="text-xs text-gray-400 mt-2">El socio debe tener al menos estos puntos para poder canjear. Puede canjear desde 1 punto.</p>
                                 </div>
                             </div>
                         </div>
@@ -158,15 +159,9 @@ const LoyaltySettings: React.FC<LoyaltySettingsProps> = ({ config, onUpdateConfi
                             </h3>
 
                             <div>
-                                <label className="block text-xs font-bold text-gray-500 uppercase mb-2">Vencimiento de Puntos (Meses)</label>
-                                <input
-                                    type="number"
-                                    value={loyaltyConfig.expirationMonths}
-                                    onChange={(e) => setLoyaltyConfig({ ...loyaltyConfig, expirationMonths: parseInt(e.target.value) })}
-                                    className="w-full max-w-xs p-4 bg-gray-50 border border-gray-200 rounded-xl font-mono text-lg font-bold outline-none focus:ring-2 focus:ring-orange-500"
-                                />
+                                <p className="text-sm font-bold text-gray-700">Los puntos no vencen</p>
                                 <p className="text-xs text-gray-400 mt-2 flex items-center gap-1">
-                                    <AlertCircle size={12} /> Los puntos vencerán si no hay actividad en este periodo.
+                                    <AlertCircle size={12} /> El saldo EgoCash no tiene fecha de vencimiento conforme a los Términos y Condiciones del programa.
                                 </p>
                             </div>
                         </div>
