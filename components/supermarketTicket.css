@@ -1,4 +1,5 @@
 .supermarket-ticket-table { min-width: 760px; }
+.supermarket-ticket-table.supermarket-ticket-table--compact { min-width: 0; }
 .supermarket-ticket-table .supermarket-money { width: 10.5rem; }
 .supermarket-ticket-table td.supermarket-money { font-size: 1rem; overflow-wrap: anywhere; }
 .supermarket-ticket-table td.supermarket-line-total { font-size: 1.125rem; }

@@ -79,6 +79,9 @@ const EgoClubCard: React.FC<EgoClubCardProps> = ({ config, customer, currencySym
     const lastActivity = view.lastActivityAt
         ? new Date(view.lastActivityAt).toLocaleDateString('es-DO', { day: '2-digit', month: 'short', year: 'numeric' })
         : 'Sin registro';
+    const expiry = view.expiresAt
+        ? new Date(view.expiresAt).toLocaleDateString('es-DO', { day: '2-digit', month: 'short', year: 'numeric' })
+        : null;
 
     return (
         <div className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
@@ -105,7 +108,7 @@ const EgoClubCard: React.FC<EgoClubCardProps> = ({ config, customer, currencySym
 
                         <div className="mt-4 flex items-center justify-between gap-4">
                             <div>
-                                <p className="text-[10px] font-black uppercase tracking-wide text-white/40">Saldo de puntos</p>
+                                <p className="text-[10px] font-black uppercase tracking-wide text-white/40">Saldo EGO Cash</p>
                                 {loading ? (
                                     <div className="flex items-center gap-2 text-white/60 text-sm font-bold">
                                         <Loader2 size={14} className="animate-spin" /> leyendo…
@@ -137,12 +140,16 @@ const EgoClubCard: React.FC<EgoClubCardProps> = ({ config, customer, currencySym
                         </div>
 
                         <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between text-[10px] font-bold text-white/60">
-                            <span>Última actividad: {lastActivity}</span>
+                            <span>{expiry ? `Vence: ${expiry}` : 'Vigencia: 12 meses'}</span>
                             <span className={`flex items-center gap-1 ${online ? 'text-emerald-300' : 'text-amber-300'}`}>
                                 {online ? <RefreshCw size={11} /> : <WifiOff size={11} />}
                                 {view.source === 'LIVE' ? 'en línea' : view.freshness}
                             </span>
                         </div>
+                        <p className="mt-2 text-[9px] font-semibold leading-relaxed text-white/45">
+                            Última actividad: {lastActivity}
+                            <span className="block">Gana EGO Cash en cada compra · Utiliza tu EGO Cash en tu próxima visita</span>
+                        </p>
                     </div>
                 </div>
 

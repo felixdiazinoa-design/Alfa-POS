@@ -482,3 +482,164 @@ export const redeemPoints = async (params: {
         return { ok: false, error: classified.error, unavailable: classified.unavailable };
     }
 };
+
+export interface LoyaltyReservation {
+    id: string;
+    status: string;
+    points: number;
+    saleId?: string;
+    expiresAt?: string;
+    confirmedAt?: string;
+    releasedAt?: string;
+    consumedAt?: string;
+}
+
+export interface LoyaltyReservationResult {
+    ok: boolean;
+    reservation?: LoyaltyReservation;
+    availableBefore?: number;
+    availableAfter?: number;
+    balance?: number;
+    alreadyExists?: boolean;
+    alreadyConfirmed?: boolean;
+    alreadyReleased?: boolean;
+    alreadyConsumed?: boolean;
+    released?: boolean;
+    error?: string;
+    unavailable?: boolean;
+}
+
+const asReservationNumber = (value: unknown): number | undefined => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+const parseLoyaltyReservation = (raw: unknown): LoyaltyReservation | undefined => {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const record = raw as Record<string, unknown>;
+    const id = String(record.id || '').trim();
+    if (!id) return undefined;
+    return {
+        id,
+        status: String(record.status || '').trim().toUpperCase(),
+        points: Math.max(0, Math.floor(Number(record.points) || 0)),
+        saleId: record.sale_id ? String(record.sale_id) : undefined,
+        expiresAt: record.expires_at ? String(record.expires_at) : undefined,
+        confirmedAt: record.confirmed_at ? String(record.confirmed_at) : undefined,
+        releasedAt: record.released_at ? String(record.released_at) : undefined,
+        consumedAt: record.consumed_at ? String(record.consumed_at) : undefined,
+    };
+};
+
+const parseReservationResponse = (response: Record<string, any>): LoyaltyReservationResult => {
+    const status = String(response.status || '').trim().toLowerCase();
+    if (status && status !== 'success') {
+        return { ok: false, error: String(response.message || response.error || 'El ERP rechazó la reserva de EGO Cash') };
+    }
+    const reservation = parseLoyaltyReservation(response.reservation);
+    if (!reservation) {
+        return { ok: false, error: 'El ERP no devolvió la reserva de EGO Cash' };
+    }
+    return {
+        ok: true,
+        reservation,
+        availableBefore: asReservationNumber(response.available_before),
+        availableAfter: asReservationNumber(response.available_points ?? response.available_after),
+        balance: asReservationNumber(response.balance),
+        alreadyExists: response.already_exists === true,
+        alreadyConfirmed: response.already_confirmed === true,
+        alreadyReleased: response.already_released === true,
+        alreadyConsumed: response.already_consumed === true,
+        released: response.released === true,
+    };
+};
+
+/** Reserva saldo EGO Cash al iniciar el cobro. El cliente debe llamar a confirmar o liberar. */
+export const reserveLoyaltyPoints = async (params: {
+    customerId: string;
+    points: number;
+    ticketTotal?: number;
+    clientReservationId: string;
+    reason?: string;
+}): Promise<LoyaltyReservationResult> => {
+    const points = Math.floor(Number(params.points));
+    if (!params.customerId || !params.clientReservationId) {
+        return { ok: false, error: 'Falta el cliente o el identificador para reservar EGO Cash' };
+    }
+    if (!Number.isFinite(points) || points <= 0) {
+        return { ok: false, error: 'Cantidad de EGO Cash inválida' };
+    }
+    try {
+        const response = await postErpSyncJson<Record<string, any>>('/loyalty/reservation/reserve', {
+            customer_id: params.customerId,
+            client_reservation_id: params.clientReservationId,
+            points,
+            ...(Number.isFinite(Number(params.ticketTotal))
+                ? { ticket_total: Number(params.ticketTotal) }
+                : {}),
+            ...(params.reason ? { reason: params.reason } : {}),
+        });
+        if (response === null) {
+            return { ok: false, error: 'Canal de sincronización del ERP no configurado' };
+        }
+        markErpRouteAvailable('/loyalty/reservation/reserve');
+        const parsed = parseReservationResponse(response);
+        if (parsed.ok && parsed.reservation && !['RESERVED', 'CONFIRMED', 'CONSUMED'].includes(parsed.reservation.status)) {
+            return { ok: false, error: 'La reserva de EGO Cash ya no está activa' };
+        }
+        return parsed;
+    } catch (error: any) {
+        const classified = classifyLoyaltyFailure(error, '/loyalty/reservation/reserve');
+        return { ok: false, error: classified.error, unavailable: classified.unavailable };
+    }
+};
+
+/** Confirma la reserva justo antes de registrar la venta. */
+export const confirmLoyaltyReservation = async (params: {
+    reservationId: string;
+    saleId: string;
+}): Promise<LoyaltyReservationResult> => {
+    if (!params.reservationId || !params.saleId) {
+        return { ok: false, error: 'Faltan datos para confirmar la reserva de EGO Cash' };
+    }
+    try {
+        const response = await postErpSyncJson<Record<string, any>>('/loyalty/reservation/confirm', {
+            reservation_id: params.reservationId,
+            sale_id: params.saleId,
+        });
+        if (response === null) {
+            return { ok: false, error: 'Canal de sincronización del ERP no configurado' };
+        }
+        markErpRouteAvailable('/loyalty/reservation/confirm');
+        return parseReservationResponse(response);
+    } catch (error: any) {
+        const classified = classifyLoyaltyFailure(error, '/loyalty/reservation/confirm');
+        return { ok: false, error: classified.error, unavailable: classified.unavailable };
+    }
+};
+
+/** Libera la reserva cuando el cajero cancela el cobro o la venta local falla. */
+export const releaseLoyaltyReservation = async (params: {
+    reservationId: string;
+    saleId?: string;
+    reason?: string;
+}): Promise<LoyaltyReservationResult> => {
+    if (!params.reservationId) {
+        return { ok: false, error: 'Falta la reserva de EGO Cash a liberar' };
+    }
+    try {
+        const response = await postErpSyncJson<Record<string, any>>('/loyalty/reservation/release', {
+            reservation_id: params.reservationId,
+            ...(params.saleId ? { sale_id: params.saleId } : {}),
+            ...(params.reason ? { reason: params.reason } : {}),
+        });
+        if (response === null) {
+            return { ok: false, error: 'Canal de sincronización del ERP no configurado' };
+        }
+        markErpRouteAvailable('/loyalty/reservation/release');
+        return parseReservationResponse(response);
+    } catch (error: any) {
+        const classified = classifyLoyaltyFailure(error, '/loyalty/reservation/release');
+        return { ok: false, error: classified.error, unavailable: classified.unavailable };
+    }
+};

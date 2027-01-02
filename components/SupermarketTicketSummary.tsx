@@ -16,9 +16,13 @@ interface Props {
   fiscalLabel?: string | null;
   /** Abre el detalle de envíos al tocar el chip de estado. */
   onOpenSync?: () => void;
+  /** Oculta el pie de conexión cuando el estado ya se muestra en el rail de venta. */
+  hideStatus?: boolean;
+  /** En la barra de cobro el comprobante se muestra como etiqueta junto a las unidades. */
+  fiscalBadgeStyle?: 'compact' | 'prominent';
 }
 
-export default function SupermarketTicketSummary({ symbol, subtotal, discount, tax, total, units, points, pendingSync = 0, erpReachable, fiscalLabel, onOpenSync }: Props) {
+export default function SupermarketTicketSummary({ symbol, subtotal, discount, tax, total, units, points, pendingSync = 0, erpReachable, fiscalLabel, onOpenSync, hideStatus = false, fiscalBadgeStyle = 'compact' }: Props) {
   // Estado de conexión real del WebView: verde en línea, ámbar/rojo sin red.
   const [isOnline, setIsOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false));
   useEffect(() => {
@@ -45,11 +49,16 @@ export default function SupermarketTicketSummary({ symbol, subtotal, discount, t
           sin desplazar las unidades, que se quedan donde estaban. */}
       {fiscalLabel && (
         <span
-          className="ml-auto inline-flex h-6 items-center gap-1 rounded-md bg-[#F5FBEA] px-1.5 text-[9px] font-black uppercase tracking-wide text-[#5B7A18]"
+          className={`supermarket-fiscal-badge${fiscalBadgeStyle === 'prominent' ? ' is-prominent' : ' ml-auto'} inline-flex h-6 items-center gap-1 rounded-md bg-[#F5FBEA] px-1.5 text-[9px] font-black uppercase tracking-wide text-[#5B7A18]`}
           title="Comprobante fiscal del ticket"
         >
           <span className="text-[10px]">▤</span>
-          {fiscalLabel}
+          {fiscalBadgeStyle === 'prominent' ? (
+            <>
+              <span className="supermarket-fiscal-prefix">Comprobante</span>
+              <span className="supermarket-fiscal-code">{fiscalLabel}</span>
+            </>
+          ) : fiscalLabel}
         </span>
       )}
     </div>
@@ -90,7 +99,7 @@ export default function SupermarketTicketSummary({ symbol, subtotal, discount, t
       <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">Total a pagar</p>
       <p className="supermarket-payable font-black text-slate-900 tabular-nums mt-1">{money(total)}</p>
       {/* Estado de conexión al pie del recuadro, en la esquina inferior derecha. */}
-      <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
+      {!hideStatus && <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
         <button
           type="button"
           onClick={onOpenSync}
@@ -118,7 +127,7 @@ export default function SupermarketTicketSummary({ symbol, subtotal, discount, t
         >
           {pendingSync} pendiente{pendingSync === 1 ? '' : 's'}
         </span>
-      </div>
+      </div>}
     </div>
   </section>;
 }

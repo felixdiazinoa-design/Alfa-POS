@@ -45,6 +45,15 @@ const LoyaltyDashboard: React.FC<LoyaltyDashboardProps> = ({
     const remainingSpend = nextTier
         ? `${config.currencySymbol || 'RD$'}${Number(nextTier.remainingSpend || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}`
         : '';
+    // Vigencia EGO Cash: el POS muestra la fecha que resolvió el ERP; no la calcula.
+    const parsedExpiry = customer.loyaltyExpiresAt ? new Date(customer.loyaltyExpiresAt) : null;
+    const expiryDate = parsedExpiry && Number.isFinite(parsedExpiry.getTime()) ? parsedExpiry : null;
+    const expiryLabel = expiryDate
+        ? expiryDate.toLocaleDateString('es-DO', { day: '2-digit', month: 'long', year: 'numeric' })
+        : null;
+    const daysUntilExpiry = expiryDate
+        ? Math.ceil((expiryDate.getTime() - Date.now()) / 86_400_000)
+        : null;
 
     return (
         <div className="space-y-10 animate-in fade-in slide-in-from-bottom-2 duration-700 max-w-6xl mx-auto px-6 py-4 flex flex-col items-center">
@@ -59,12 +68,12 @@ const LoyaltyDashboard: React.FC<LoyaltyDashboardProps> = ({
                 <div className="relative z-10">
                     <div className="flex flex-col md:flex-row justify-between items-start gap-8 mb-12">
                         <div>
-                            <p className="text-white/80 font-bold uppercase tracking-[0.2em] text-[11px] mb-3">PUNTOS ACUMULADOS</p>
+                            <p className="text-white/80 font-bold uppercase tracking-[0.2em] text-[11px] mb-3">SALDO EGO CASH</p>
                             <div className="flex items-baseline gap-3">
                                 <h3 className="text-6xl md:text-7xl font-black tracking-tighter drop-shadow-md">
                                     {currentPoints.toLocaleString()}
                                 </h3>
-                                <span className="text-white/60 font-bold text-2xl uppercase tracking-widest">PTS</span>
+                                <span className="text-white/60 font-bold text-2xl uppercase tracking-widest">EGO CASH</span>
                             </div>
                         </div>
 
@@ -124,11 +133,11 @@ const LoyaltyDashboard: React.FC<LoyaltyDashboardProps> = ({
                         <TrendingUp size={28} />
                     </div>
                     <div>
-                        <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1">Tasa de Ganancia</p>
+                        <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1">Gana EGO Cash</p>
                         <p className="text-base font-bold text-gray-800">
                             {hasMembership && tierEarnUnits > 0 ? (
                                 <>
-                                    Ganas <span className="text-blue-600 font-extrabold">{tierEarnUnits} EgoCash</span> por cada <span className="text-gray-500">{config.currencySymbol}100</span> elegibles
+                                    Ganas <span className="text-blue-600 font-extrabold">{tierEarnUnits} EGO Cash</span> por cada <span className="text-gray-500">{config.currencySymbol}100</span> elegibles
                                 </>
                             ) : (
                                 <span className="text-gray-500">{hasMembership ? 'Tasa no disponible' : 'Sin membresía EGO Club'}</span>
@@ -144,7 +153,23 @@ const LoyaltyDashboard: React.FC<LoyaltyDashboardProps> = ({
                     <div>
                         <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1">Vencimiento</p>
                         <p className="text-base font-bold text-gray-800">
-                            El saldo EgoCash <span className="text-emerald-600 font-extrabold">no tiene vencimiento</span>
+                            {expiryLabel ? (
+                                <>
+                                    Tu EGO Cash <span className="text-amber-600 font-extrabold">vence el {expiryLabel}</span>
+                                </>
+                            ) : (
+                                <>
+                                    El saldo EGO Cash <span className="text-emerald-600 font-extrabold">se renueva con cada compra o canje válido</span>
+                                </>
+                            )}
+                        </p>
+                        <p className="mt-1 text-[11px] font-bold text-gray-400">
+                            {daysUntilExpiry !== null && daysUntilExpiry <= 60
+                                ? `Faltan ${Math.max(0, daysUntilExpiry)} días. `
+                                : ''}
+                            {expiryLabel
+                                ? 'Se renueva con cada compra o canje válido. Avisos a los 60, 30 y 7 días.'
+                                : 'Vence tras 12 meses sin actividad válida. Avisos a los 60, 30 y 7 días.'}
                         </p>
                     </div>
                 </div>

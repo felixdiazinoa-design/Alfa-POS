@@ -101,5 +101,5 @@ test('EGO-02: la UI usa la proyección autoritativa y no la tasa global ni el br
     assert.doesNotMatch(engine, /config\.loyalty\.earnRate/);
     assert.doesNotMatch(dashboard, /1 punto<\/span> por cada/);
     assert.match(dashboard, /tierEarnUnits/);
-    assert.match(dashboard, /EgoCash/);
+    assert.match(dashboard, /EGO Cash/);
 });

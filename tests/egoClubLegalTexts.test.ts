@@ -10,9 +10,9 @@ import {
 import { buildEnrollPayload, isLegalTextVersionPublished } from '../services/loyalty/LoyaltyService';
 
 test('EGO-01: los textos legales del POS son la versión aprobada y sin marcadores', () => {
-    assert.equal(EGO_CLUB_LEGAL_VERSION, '2026-11-01');
-    assert.equal(EGO_CLUB_TERMS.version, '2026-11-01');
-    assert.equal(EGO_CLUB_PRIVACY.version, '2026-11-01');
+    assert.equal(EGO_CLUB_LEGAL_VERSION, '2027-01-02');
+    assert.equal(EGO_CLUB_TERMS.version, '2027-01-02');
+    assert.equal(EGO_CLUB_PRIVACY.version, '2027-01-02');
 
     const visibleTexts = [
         EGO_CLUB_TERMS.title,
@@ -27,7 +27,9 @@ test('EGO-01: los textos legales del POS son la versión aprobada y sin marcador
 
     assert.equal(EGO_CLUB_TERMS.path, '/legal/ego-club/terminos');
     assert.equal(EGO_CLUB_PRIVACY.path, '/legal/ego-club/privacidad');
-    assert.match(EGO_CLUB_TERMS.summary, /no tiene fecha de vencimiento/);
+    assert.match(EGO_CLUB_TERMS.summary, /12 meses sin actividad válida/);
+    assert.match(EGO_CLUB_TERMS.summary, /60, 30 y 7 días/);
+    assert.match(EGO_CLUB_TERMS.summary, /EGO Cash/);
     assert.match(EGO_CLUB_PRIVACY.summary, /info@ego\.do/);
     assert.match(EGO_CLUB_MARKETING_BODY, /retirar este consentimiento/);
 });

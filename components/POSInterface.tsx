@@ -1,6 +1,7 @@
 import { recordCheckoutDiagnostic, setCheckoutCaptureContext } from '../services/CheckoutDiagnostics';
 import { MobilePosNavigation } from './MobilePosNavigation';
 import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { v4 as uuidv4 } from 'uuid';
 import { Capacitor } from '@capacitor/core';
 import {
    Search, Trash2, MoreVertical,
@@ -50,7 +51,13 @@ import ScaleModal from './ScaleModal';
 import GlobalDiscountModal from './GlobalDiscountModal';
 import LoyaltyScanModal from './LoyaltyScanModal';
 import LoyaltyRedeemModal from './LoyaltyRedeemModal';
-import { buildRedemptionId, getLoyaltyChannelStatus } from '../services/loyalty/LoyaltyService';
+import {
+   buildRedemptionId,
+   confirmLoyaltyReservation,
+   getLoyaltyChannelStatus,
+   releaseLoyaltyReservation,
+   reserveLoyaltyPoints,
+} from '../services/loyalty/LoyaltyService';
 import { isErpAtomicLoyaltyRedemptionFlagEnabled } from '../utils/erpDiagnostics';
 import TrackingSelectionModal from './TrackingSelectionModal';
 import { db } from '../utils/db';
@@ -79,6 +86,7 @@ import { syncManager } from '../services/sync/SyncManager';
 import { isSyncFeatureEnabled } from '../services/sync/SyncFeatureFlags';
 import { requestJson } from '../services/network/httpClient';
 import ProductTableSupermarket from './ProductTableSupermarket';
+import './cobroFoco.css';
 import { countPendingLoyaltyOperations } from '../utils/loyaltyOutbox';
 import LoyaltySyncPanel from './LoyaltySyncPanel';
 import CardReaderModal from './CardReaderModal';
@@ -1227,6 +1235,19 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    const onTableOrderSavedRef = useRef(onTableOrderSaved);
    const closedTableOrderIdsRef = useRef<Set<string>>(new Set());
    const paymentFinalizationInFlightRef = useRef(false);
+   // Reserva temporal de EGO Cash: se crea al iniciar el cobro, se confirma antes
+   // de registrar la venta y se libera si el cajero cancela.
+   const loyaltyReservationRef = useRef<{ id: string; points: number; saleId?: string; confirmed: boolean } | null>(null);
+   // Clave estable del intento de reserva: si la red se corta después de que el
+   // ERP creó la retención, el reintento reutiliza la misma clave idempotente.
+   const loyaltyReservationAttemptRef = useRef<{
+      clientReservationId: string;
+      points: number;
+      customerId: string;
+      ticketTotal: number;
+      startedAt: number;
+   } | null>(null);
+   const loyaltyReservationInFlightRef = useRef(false);
    const activeAddTraceRef = useRef<PosInteractionTrace | null>(null);
    const checkoutTraceRef = useRef<PosInteractionTrace | null>(null);
    const searchFilterTraceRef = useRef<PosInteractionTrace | null>(null);
@@ -1711,6 +1732,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    const defaultSalesWarehouseId = activeTerminalConfig?.inventoryScope?.defaultSalesWarehouseId;
    const uxConfig = {
       showProductImages: true,
+      showProductImagesInTicket: false,
       gridDensity: 'COMFORTABLE' as const,
       theme: 'LIGHT' as const,
       quickKeysLayout: 'A' as const,
@@ -2076,6 +2098,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    ]);
 
    const isMobile = useIsMobile(isTabletProfile ? 900 : 768);
+   const isNarrowCobroViewport = useIsMobile(1180);
+   const useCobroFocoLayout = isRetailMode && !isMobile && !isNarrowCobroViewport && !isOrderTakerMode && !isKioskMode;
    const tariffSelectorRef = useRef<HTMLDivElement>(null);
 
    const userPermissions = useMemo(() => {
@@ -4574,6 +4598,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    const serviceCharge = tipsConfig?.serviceCharge;
    const isRecoveredUberOrder = isUberRecoveredReservation(activeRecoveredReservation);
    const effectiveOrderServiceType: OrderServiceType = isRecoveredUberOrder ? 'DELIVERY' : orderServiceType;
+   const serviceTypeLabel = effectiveOrderServiceType === 'DINE_IN' ? 'En local' : effectiveOrderServiceType === 'TAKEOUT' ? 'Para llevar' : 'Delivery';
    const appliedServiceTaxPolicy = useMemo(
       () => resolveAppliedServiceTaxPolicy(config, activeTerminalConfig, effectiveOrderServiceType),
       [config.serviceTaxPolicies, config.service_tax_policies, config.tipsConfig, activeTerminalConfig, effectiveOrderServiceType],
@@ -4716,6 +4741,103 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       recordCheckoutDiagnostic('CART_RENDER', { items: processedCart, expectedItemCount: cart.length, total: cartTotal,
          tableId: activeTable?.id, orderId: activeTable?.currentOrderId, terminalId: activeTerminalId });
    }, [processedCart, cartTotal, activeTable?.id, activeTable?.currentOrderId]);
+
+   // EGO-11 (fase 2): reserva el saldo al pulsar COBRAR. El servidor es quien
+   // garantiza la exclusividad; la venta no se registra hasta que la reserva
+   // quede confirmada.
+   const releasePendingLoyaltyReservation = async (reason: string, saleId?: string) => {
+      const pending = loyaltyReservationRef.current;
+      if (!pending) return;
+      loyaltyReservationRef.current = null;
+      try {
+         const result = await releaseLoyaltyReservation({
+            reservationId: pending.id,
+            saleId: saleId || pending.saleId,
+            reason,
+         });
+         if (!result.ok) {
+            console.warn('[loyalty-reservation] No se pudo liberar la reserva:', result.error);
+         }
+      } catch (error) {
+         console.warn('[loyalty-reservation] No se pudo liberar la reserva:', error);
+      }
+   };
+
+   const ensureLoyaltyReservation = async (): Promise<{ ok: boolean; error?: string }> => {
+      if (!atomicLoyaltyRedemptionEnabled || loyaltyPointsApplied <= 0 || !selectedCustomer?.id) {
+         return { ok: true };
+      }
+      const existing = loyaltyReservationRef.current;
+      if (existing && existing.points === loyaltyPointsApplied && !existing.confirmed) {
+         return { ok: true };
+      }
+      if (existing) {
+         await releasePendingLoyaltyReservation('Se actualizó el monto del canje EGO Cash');
+      }
+      let attempt = loyaltyReservationAttemptRef.current;
+      if (
+         !attempt
+         || attempt.points !== loyaltyPointsApplied
+         || attempt.customerId !== selectedCustomer.id
+         || Math.abs(attempt.ticketTotal - amountBeforeRedemption) > 0.009
+         || (Date.now() - attempt.startedAt) > 16 * 60 * 1000
+      ) {
+         attempt = {
+            clientReservationId: `loyalty-res-${uuidv4()}`,
+            points: loyaltyPointsApplied,
+            customerId: selectedCustomer.id,
+            ticketTotal: amountBeforeRedemption,
+            startedAt: Date.now(),
+         };
+         loyaltyReservationAttemptRef.current = attempt;
+      }
+      const result = await reserveLoyaltyPoints({
+         customerId: selectedCustomer.id,
+         points: loyaltyPointsApplied,
+         ticketTotal: amountBeforeRedemption,
+         clientReservationId: attempt.clientReservationId,
+         reason: loyaltyRedemption?.reason || 'Canje EGO Cash',
+      });
+      if (!result.ok || !result.reservation) {
+         return { ok: false, error: result.error || 'No se pudo reservar el saldo EGO Cash.' };
+      }
+      loyaltyReservationRef.current = {
+         id: result.reservation.id,
+         points: loyaltyPointsApplied,
+         confirmed: false,
+      };
+      loyaltyReservationAttemptRef.current = null;
+      return { ok: true };
+   };
+
+   const confirmLoyaltyReservationForSale = async (
+      saleId: string,
+   ): Promise<{ ok: boolean; reservationId?: string; error?: string }> => {
+      if (!atomicLoyaltyRedemptionEnabled || loyaltyPointsApplied <= 0 || !selectedCustomer?.id) {
+         return { ok: true };
+      }
+      const ensured = await ensureLoyaltyReservation();
+      if (!ensured.ok) return ensured;
+      const current = loyaltyReservationRef.current;
+      if (!current) {
+         return { ok: false, error: 'No se pudo preparar la reserva de EGO Cash.' };
+      }
+      const confirmed = await confirmLoyaltyReservation({
+         reservationId: current.id,
+         saleId,
+      });
+      if (!confirmed.ok || !confirmed.reservation || !['CONFIRMED', 'CONSUMED'].includes(confirmed.reservation.status)) {
+         await releasePendingLoyaltyReservation('No se pudo confirmar el cobro EGO Cash', saleId);
+         return { ok: false, error: confirmed.error || 'No se pudo confirmar el saldo EGO Cash.' };
+      }
+      loyaltyReservationRef.current = {
+         id: current.id,
+         points: current.points,
+         saleId,
+         confirmed: true,
+      };
+      return { ok: true, reservationId: current.id };
+   };
 
    const canCheckoutWithFiscalPolicy = isOrderTakerMode || isFiscalModeDisabled || fiscalStatus.hasNCF;
    const checkoutActionLabel = isOrderTakerMode
@@ -5615,6 +5737,9 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       };
 
       try {
+         if (loyaltyReservationRef.current && (hasReturnLines || loyaltyPointsApplied <= 0)) {
+            await releasePendingLoyaltyReservation('El ticket ya no usa el canje EGO Cash');
+         }
          const invalidQuantityItem = processedCart.find(item => !isValidCartQuantity(item.quantity));
          if (invalidQuantityItem) {
             alert(`La cantidad de "${invalidQuantityItem.name}" no es válida. Elimine la línea y agréguela nuevamente.`);
@@ -6092,7 +6217,21 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   ? calculateSalesCommission(documentTotal, currentUser)
                   : {};
 
+               const loyaltySaleId = atomicLoyaltyRedemptionEnabled && loyaltyPointsApplied > 0 && !hasReturnLines
+                  ? `TXN-${uuidv4()}`
+                  : undefined;
+               let loyaltyReservationIdForSale: string | undefined;
+               if (loyaltySaleId) {
+                  const confirmedLoyalty = await confirmLoyaltyReservationForSale(loyaltySaleId);
+                  if (!confirmedLoyalty.ok) {
+                     alert(`No se pudo confirmar el saldo EGO Cash para esta venta.\n\n${confirmedLoyalty.error || 'No se pudo confirmar el saldo EGO Cash.'}`);
+                     return null;
+                  }
+                  loyaltyReservationIdForSale = confirmedLoyalty.reservationId;
+               }
+
                const txn = await withTimeout(transactionService.createTransaction({
+                  id: loyaltySaleId,
                   documentType: hasReturns ? 'REFUND' : 'TICKET',
                   seriesId: hasReturns
                      ? (activeTerminalConfig?.documentAssignments?.['REFUND'] || 'REFUND-GENERIC')
@@ -6157,6 +6296,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      }
                      : undefined,
                   loyaltyPointsUsed: loyaltyPointsApplied > 0 ? loyaltyPointsApplied : undefined,
+                  loyaltyReservationId: loyaltyReservationIdForSale,
                   serviceChargeAmount: cartTip,
                   serviceType: effectiveOrderServiceType,
                   serviceTaxPolicySnapshot: appliedServiceTaxPolicy,
@@ -6172,7 +6312,17 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   observations: uberRecoveredOrder
                      ? `Uber Eats ${uberRecoveredOrder.code} / ${uberRecoveredOrder.sourceOrderId}`
                      : undefined
-               }, { deferDurablePersistence: !isRefundOnly }), 25000, 'TIMEOUT_CREATE_TRANSACTION');
+               }, { deferDurablePersistence: !isRefundOnly }), 25000, 'TIMEOUT_CREATE_TRANSACTION').catch(async (error) => {
+                  if (loyaltyReservationIdForSale) {
+                     await releasePendingLoyaltyReservation('No se pudo registrar la venta local', loyaltySaleId);
+                  }
+                  throw error;
+               });
+               if (loyaltyReservationIdForSale) {
+                  // La venta local ya existe; la reserva queda en el servidor para
+                  // que el asiento de la venta la consuma cuando se sincronice.
+                  loyaltyReservationRef.current = null;
+               }
 
                // Ensure seriesId is preserved (Backend might not return it in the root object)
                const finalTxn = {
@@ -6454,6 +6604,24 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             : null;
          handlePaymentConfirm(marketplacePayment ? [marketplacePayment] : []).catch(console.error);
          return;
+      }
+      if (
+         atomicLoyaltyRedemptionEnabled
+         && loyaltyPointsApplied > 0
+         && selectedCustomer?.id
+         && !isIntermediateFractionPayment
+      ) {
+         if (loyaltyReservationInFlightRef.current) return;
+         loyaltyReservationInFlightRef.current = true;
+         try {
+            const reservation = await ensureLoyaltyReservation();
+            if (!reservation.ok) {
+               alert(`No se pudo reservar el saldo EGO Cash.\n\n${reservation.error || 'No se pudo reservar el saldo EGO Cash.'}\n\nPuedes reintentar o retirar el canje para cobrar con otro medio de pago.`);
+               return;
+            }
+         } finally {
+            loyaltyReservationInFlightRef.current = false;
+         }
       }
       setReturnToTableMapAfterPayment(false);
       recordCheckoutDiagnostic('CHECKOUT_OPEN', { items: processedCart, expectedItemCount: cart.length, total: cartTotal, tableId: activeTable?.id, orderId: activeTable?.currentOrderId, terminalId: activeTerminalId });
@@ -7891,6 +8059,199 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             />
          )}
 
+         {useCobroFocoLayout && (
+            <aside className="pos-c-rail" aria-label="Cobro en foco">
+               <div className="pos-c-rail-user">
+                  <div className="pos-c-rail-avatar">
+                     {currentUser.photo ? <img src={currentUser.photo} alt={currentUser.name} className="h-full w-full object-cover" /> : <User size={18} strokeWidth={2.2} aria-hidden="true" />}
+                  </div>
+                  <div className="pos-c-rail-user-copy">
+                     <span className="pos-c-rail-user-name">{currentUser.name}</span>
+                     <span className="pos-c-rail-user-meta">Cajero · {terminalDisplayLabel}</span>
+                  </div>
+                  <span className="pos-c-online-dot" />
+               </div>
+               <section className="pos-c-client" aria-label="Cliente del ticket">
+                  <div className="pos-c-client-head">
+                     <span className="pos-c-client-label">Cliente</span>
+                     <div className="pos-c-client-head-right">
+                        {selectedCustomer && egoClubTierLabel && (
+                           <span className={`pos-c-client-tier ${getTierBadgeClass(selectedCustomer.tier)}`}>{egoClubTierLabel}</span>
+                        )}
+                        {selectedCustomer && (
+                           <button
+                              type="button"
+                              onClick={() => onSelectCustomer(null)}
+                              className="pos-c-client-remove"
+                              title="Quitar cliente del ticket"
+                              aria-label="Quitar cliente del ticket"
+                           >
+                              <X size={13} />
+                           </button>
+                        )}
+                     </div>
+                  </div>
+                  {selectedCustomer ? (
+                     <>
+                        <div className="pos-c-client-main">
+                           <button
+                              type="button"
+                              className="pos-c-client-person"
+                              onClick={onOpenCustomers}
+                              title="Cambiar cliente"
+                           >
+                              {resolveCustomerImageSrc(selectedCustomer) ? (
+                                 <img src={resolveCustomerImageSrc(selectedCustomer)!} alt={selectedCustomer.name} className="h-full w-full rounded-full object-cover" />
+                              ) : (
+                                 <span className="pos-c-client-avatar-initial">{selectedCustomer.name.substring(0, 2).toUpperCase()}</span>
+                              )}
+                              <span className="pos-c-client-copy">
+                                 <span className="pos-c-client-name">{selectedCustomer.name}</span>
+                                 <span className="pos-c-client-phone">{selectedCustomer.phone || selectedCustomer.taxId || 'Sin teléfono'}</span>
+                              </span>
+                           </button>
+                           {(selectedCustomer.loyaltyPoints || 0) > 0 && (
+                              isEgoClubEnabled(config) && loyaltyRedeemAvailable && !hasReturnLines ? (
+                                 <button
+                                    type="button"
+                                    className="pos-c-client-points"
+                                    onClick={() => setShowLoyaltyRedeemModal(true)}
+                                    title="Utiliza tu EGO Cash"
+                                 >
+                                    <Coins size={14} /> {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} EGO Cash
+                                 </button>
+                              ) : (
+                                 <span className="pos-c-client-points">
+                                    <Coins size={14} /> {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} EGO Cash
+                                 </span>
+                              )
+                           )}
+                        </div>
+                        <div className="pos-c-client-meta">
+                           <span className="pos-c-client-meta-label">Vendedor</span>
+                           <b className="pos-c-client-vendor">{ticketSellerLabel || 'Sin asignar'}</b>
+                           {isDelinquent && <span className="pos-c-client-warning">Crédito bloqueado</span>}
+                        </div>
+                        <div className="pos-c-client-actions">
+                           {loyaltyRedemptionApplied > 0 && (
+                              <button
+                                 type="button"
+                                 onClick={() => setLoyaltyRedemption(null)}
+                                 className="pos-c-client-action pos-c-client-action-danger"
+                                 title="Quitar el canje del ticket"
+                              >
+                                 <X size={13} /> Quitar canje
+                              </button>
+                           )}
+                           <button
+                              type="button"
+                              onClick={openRecoverReservationForSelectedCustomer}
+                              className="pos-c-client-action"
+                              title="Ver reservas activas del cliente"
+                           >
+                              <QrCode size={13} /> Res. {selectedCustomerActiveReservationsCount}
+                           </button>
+                        </div>
+                     </>
+                  ) : (
+                     <button type="button" className="pos-c-client-empty" onClick={onOpenCustomers}>
+                        <UserPlus size={17} /> Asignar cliente
+                     </button>
+                  )}
+               </section>
+               <div className="pos-c-rail-actions">
+                  <span className="pos-c-rail-label">Acciones</span>
+                  <div className="pos-c-context-grid">
+                     <button
+                        type="button"
+                        data-testid="pos-c-rail-seller"
+                        onClick={() => openSellerPicker({ mode: 'TICKET' })}
+                        title={ticketSellerId ? `Vendedor del ticket: ${ticketSellerLabel}` : 'Asignar vendedor al ticket'}
+                        className="pos-c-context-tile pos-c-context-teal"
+                     >
+                        <Users size={24} strokeWidth={2.5} aria-hidden="true" />
+                        <span>VENDEDOR</span>
+                     </button>
+                     <button
+                        type="button"
+                        data-testid="pos-c-rail-customer"
+                        onClick={onOpenCustomers}
+                        title={selectedCustomer ? `Cliente del ticket: ${selectedCustomer.name}` : 'Asignar cliente al ticket'}
+                        className="pos-c-context-tile pos-c-context-blue"
+                     >
+                        <UserPlus size={24} strokeWidth={2.5} aria-hidden="true" />
+                        <span>CLIENTE</span>
+                     </button>
+                     <button
+                        type="button"
+                        data-testid="pos-c-rail-cart"
+                        onClick={() => setRightSidebarTab('CART')}
+                        title={`Ticket actual${cartQuantity > 0 ? ` (${cartQuantity})` : ''}`}
+                        className="pos-c-context-tile pos-c-context-rose"
+                     >
+                        <ShoppingBag size={24} strokeWidth={2.5} aria-hidden="true" />
+                        <span>CARRITO</span>
+                        {cartQuantity > 0 && <span className="pos-c-context-badge">{cartQuantity}</span>}
+                     </button>
+                     <button
+                        type="button"
+                        data-testid="pos-c-rail-service"
+                        onClick={() => handleGridAction('TAKEOUT')}
+                        title={`Tipo de servicio: ${serviceTypeLabel}`}
+                        className="pos-c-context-tile pos-c-context-violet"
+                     >
+                        <Building2 size={24} strokeWidth={2.5} aria-hidden="true" />
+                        <span>SERVICIO</span>
+                     </button>
+                  </div>
+                  <div className="pos-c-rail-other">
+                     <ActionGrid
+                        actionRegion="other"
+                        orientation="horizontal"
+                        onAction={handleGridAction}
+                        config={config}
+                        parkedTicketsCount={parkedTickets.length}
+                        isReturnMode={isReturnMode}
+                        hasCartItems={cart.length > 0}
+                        globalDiscountValue={globalDiscount.value}
+                        showLogout={false}
+                        allowWaitList={!activeTable}
+                        hideFinancialClosings={isOrderTakerMode}
+                     />
+                  </div>
+               </div>
+               <div className="pos-c-rail-options">
+                  <span className="pos-c-rail-label">Opciones de cobro</span>
+                  <div className="pos-c-rail-other">
+                     <ActionGrid
+                        actionRegion="ticket"
+                        orientation="horizontal"
+                        onAction={handleGridAction}
+                        config={config}
+                        parkedTicketsCount={parkedTickets.length}
+                        isReturnMode={isReturnMode}
+                        hasCartItems={cart.length > 0}
+                        globalDiscountValue={globalDiscount.value}
+                        showLogout={false}
+                        allowWaitList={!activeTable}
+                        hideFinancialClosings={isOrderTakerMode}
+                     />
+                  </div>
+                  <button
+                     type="button"
+                     onClick={handleClearFreshCartItems}
+                     disabled={!hasClearableFreshItems}
+                     className={`pos-c-rail-delete${!hasClearableFreshItems ? ' is-disabled' : ''}`}
+                     title="Eliminar todos los artículos del ticket"
+                     aria-label="Eliminar ticket y borrar todos los artículos"
+                  >
+                     <Trash2 size={20} strokeWidth={2.3} aria-hidden="true" />
+                     <span>ELIMINAR TICKET</span>
+                  </button>
+               </div>
+            </aside>
+         )}
+
          {/* LEFT AREA: PRODUCTS */}
          <div className={`flex-1 min-h-0 flex flex-col min-w-0 bg-gray-50 transition-all duration-300 ${isMobile && mobileView === 'TICKET' ? 'hidden' : 'flex'} ${isRetailMode ? '!hidden' : ''}`}>
             <header data-search-open={compactSearchOpen || Boolean(searchTerm) ? 'true' : 'false'} className="pos-catalog-header bg-white px-3 md:px-8 py-2 md:py-4 border-b border-gray-200 flex flex-wrap items-center gap-1.5 md:gap-6 shadow-sm z-10 shrink-0">
@@ -8290,7 +8651,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          </div >
 
          {/* RIGHT SIDEBAR: CURRENT TICKET */}
-         <div className={`pos-ticket-sidebar ${!isMobile && !isRetailMode ? 'w-96 shrink-0' : 'w-full'} h-full min-h-0 bg-white border-l border-gray-200 shadow-2xl flex flex-col z-20 transition-all duration-300 ${isMobile && mobileView === 'PRODUCTS' && !isRetailMode ? 'hidden' : 'flex'}`}>
+         <div className={`pos-ticket-sidebar ${!isMobile && !isRetailMode ? 'w-96 shrink-0' : 'w-full'} h-full min-h-0 bg-white border-l border-gray-200 shadow-2xl flex flex-col z-20 transition-all duration-300 ${isMobile && mobileView === 'PRODUCTS' && !isRetailMode ? 'hidden' : 'flex'} ${useCobroFocoLayout ? 'pos-c-retail' : ''}`}>
 
             {/* MOBILE HEADER */}
             < div className={`${isMobile ? 'flex' : 'hidden'} px-4 py-3 border-b border-gray-100 bg-white flex-col gap-3 shrink-0`} >
@@ -8450,13 +8811,15 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             {/* DESKTOP: marca + mesa/comensales bajo el logo; retail: busqueda al centro; botones carrito/acciones alineados a la derecha (como APK 1.0.300) */}
             <div className={`pos-ticket-heading ${isMobile ? 'hidden' : 'flex'} px-5 py-3 border-b border-gray-100 bg-gray-50/50 flex-col gap-3 shrink-0 flex-none ${activeTable ? 'border-l-4 border-l-blue-500' : ''}`} >
                <div data-testid="desktop-ticket-toolbar" className="flex w-full flex-wrap items-center justify-between gap-1">
+                  {!useCobroFocoLayout && (
                   <div className="flex min-w-0 shrink-0 items-center justify-start">
                      {renderCashierIdentity(!isRetailMode)}
                   </div>
+                  )}
 
                   {/* RETAIL MODE SEARCH BAR */}
                   {isRetailMode && (
-                     <div className="relative mx-auto min-w-0 max-w-2xl flex-1 group">
+                     <div className={`relative mx-auto min-w-0 flex-1 group ${useCobroFocoLayout ? 'max-w-none' : 'max-w-2xl'}`}>
                         <button
                            type="button"
                            onClick={() => handleRetailSearchSubmit()}
@@ -8551,6 +8914,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      </div>
                   )}
 
+                  {!useCobroFocoLayout && (
                   <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
                      {cart.length > 0 && (
                         <button
@@ -8732,6 +9096,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      )}
                      {!isKioskMode && <OrderServiceTypeButton value={effectiveOrderServiceType} onClick={() => handleGridAction('TAKEOUT')} />}
                   </div>
+                  )}
                </div>
 
                {activeTable && (
@@ -8782,7 +9147,10 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
 
                {
                   selectedCustomer ? (
-                     <div className="flex items-center gap-3 mb-4 p-3 bg-blue-50/50 rounded-xl border border-blue-100 animate-in slide-in-from-top-2">
+                     <div
+                        className="flex items-center gap-3 mb-4 p-3 bg-blue-50/50 rounded-xl border border-blue-100 animate-in slide-in-from-top-2"
+                        style={useCobroFocoLayout ? { display: 'none' } : undefined}
+                     >
                         {resolveCustomerImageSrc(selectedCustomer) ? (
                            <img
                               src={resolveCustomerImageSrc(selectedCustomer)}
@@ -8836,12 +9204,12 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            ) : isEgoClubEnabled(config) && loyaltyRedeemAvailable && !hasReturnLines && (selectedCustomer.loyaltyPoints || 0) > 0 && (
                               <button
                                  onClick={() => setShowLoyaltyRedeemModal(true)}
-                                 title="Canjear puntos EGO Club"
+                                 title="Utiliza tu EGO Cash"
                                  className="px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 transition-all flex items-center gap-1"
                               >
                                  <Coins size={14} />
                                  <span className="text-[10px] font-black uppercase">
-                                    {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} pts
+                                    {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} EGO Cash
                                  </span>
                               </button>
                            )}
@@ -8901,20 +9269,48 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                </div>
             ) : isRetailMode ? (
                // SUPERMARKET MODE (DENSE TABLE)
-               <ProductTableSupermarket
-                  cart={processedCart}
-                  config={config}
-                  taxIncluded={isTaxIncluded}
-                  currencySymbol={baseCurrency.symbol}
-                  lastAddedCartId={lastAddedCartId}
-                  onRemoveItem={(cartId) => updateCartItem(null, cartId)}
-                  onDuplicateItem={duplicateCartLine}
-                  onLineDiscount={(cartId) => setLineDiscountCartId(cartId)}
-                  onAssignSeller={(cartId) => openSellerPicker({ mode: 'LINE', cartId })}
-                  onChangeQuantity={changeCartLineQuantity}
-                  resolveSellerName={resolveSalespersonLabel}
-                  containerStyle={isMobile ? bottomAwareScrollStyle : undefined}
-               />
+               useCobroFocoLayout ? (
+                  <div className="pos-c-ticket-area">
+                     <div className="pos-c-ticket-head">
+                        <div className="pos-c-ticket-title-row">
+                           <span className="pos-c-ticket-title">Ticket</span>
+                        </div>
+                        <div className="pos-c-ticket-head-right">
+                           <span className="pos-c-ticket-context"><Building2 size={13} strokeWidth={2.2} /> {serviceTypeLabel}</span>
+                        </div>
+                     </div>
+                     <ProductTableSupermarket
+                        cart={processedCart}
+                        config={config}
+                        taxIncluded={isTaxIncluded}
+                        showProductImagesInTicket={uxConfig.showProductImagesInTicket === true}
+                        currencySymbol={baseCurrency.symbol}
+                        lastAddedCartId={lastAddedCartId}
+                        onRemoveItem={(cartId) => updateCartItem(null, cartId)}
+                        onDuplicateItem={duplicateCartLine}
+                        onLineDiscount={(cartId) => setLineDiscountCartId(cartId)}
+                        onAssignSeller={(cartId) => openSellerPicker({ mode: 'LINE', cartId })}
+                        onChangeQuantity={changeCartLineQuantity}
+                        resolveSellerName={resolveSalespersonLabel}
+                     />
+                  </div>
+               ) : (
+                  <ProductTableSupermarket
+                     cart={processedCart}
+                     config={config}
+                     taxIncluded={isTaxIncluded}
+                     showProductImagesInTicket={uxConfig.showProductImagesInTicket === true}
+                     currencySymbol={baseCurrency.symbol}
+                     lastAddedCartId={lastAddedCartId}
+                     onRemoveItem={(cartId) => updateCartItem(null, cartId)}
+                     onDuplicateItem={duplicateCartLine}
+                     onLineDiscount={(cartId) => setLineDiscountCartId(cartId)}
+                     onAssignSeller={(cartId) => openSellerPicker({ mode: 'LINE', cartId })}
+                     onChangeQuantity={changeCartLineQuantity}
+                     resolveSellerName={resolveSalespersonLabel}
+                     containerStyle={isMobile ? bottomAwareScrollStyle : undefined}
+                  />
+               )
             ) : (
                // STANDARD RESTAURANT/RETAIL LIST
                <>
@@ -9229,7 +9625,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   </div >
                </>
             )}
-            <div ref={cartEndRef} />
+            <div ref={cartEndRef} style={useCobroFocoLayout ? { display: 'none' } : undefined} />
 
             {activeRecoveredReservation && (
                <div className="mx-4 mb-3 p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800">
@@ -9256,12 +9652,13 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             )}
 
             {/* Sidebar Footer */}
-            <div className={`pos-ticket-footer flex-none bg-white border-t border-gray-200 p-4 shadow-inner ${isRetailMode ? 'supermarket-footer' : 'space-y-3'} ${isMobile ? 'hidden' : ''}`}>
+            <div className={`pos-ticket-footer flex-none bg-white border-t border-gray-200 p-4 shadow-inner ${isRetailMode ? 'supermarket-footer' : 'space-y-3'} ${isMobile ? 'hidden' : ''} ${useCobroFocoLayout ? 'pos-c-checkout-col' : ''}`}>
                {/* DESKTOP FOOTER CONTENT (UNCHANGED) */}
                {
                   isRetailMode ? (
                      // --- RETAIL MODE FOOTER (HORIZONTAL) ---
                      <>
+                        {!useCobroFocoLayout && (
                         <div className="supermarket-footer-secondary min-w-0">
                            <ActionGrid
                               actionRegion="other"
@@ -9277,6 +9674,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                               hideFinancialClosings={isOrderTakerMode}
                            />
                         </div>
+                        )}
                         <SupermarketTicketSummary
                            symbol={baseCurrency.symbol}
                            subtotal={cartSubtotal}
@@ -9289,21 +9687,25 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            erpReachable={erpReachable}
                            fiscalLabel={isOrderTakerMode || isFiscalModeDisabled ? null : fiscalStatus.type}
                            onOpenSync={() => setShowLoyaltySyncPanel(true)}
+                           hideStatus={useCobroFocoLayout}
+                           fiscalBadgeStyle={useCobroFocoLayout ? 'prominent' : 'compact'}
                         />
                         <div className="supermarket-checkout">
-                           <ActionGrid
-                              actionRegion="ticket"
-                              orientation="horizontal"
-                              onAction={handleGridAction}
-                              config={config}
-                              parkedTicketsCount={parkedTickets.length}
-                              isReturnMode={isReturnMode}
-                              hasCartItems={cart.length > 0}
-                              globalDiscountValue={globalDiscount.value}
-                              showLogout={false}
-                              allowWaitList={!activeTable}
-                              hideFinancialClosings={isOrderTakerMode}
-                           />
+                           {!useCobroFocoLayout && (
+                              <ActionGrid
+                                 actionRegion="ticket"
+                                 orientation="horizontal"
+                                 onAction={handleGridAction}
+                                 config={config}
+                                 parkedTicketsCount={parkedTickets.length}
+                                 isReturnMode={isReturnMode}
+                                 hasCartItems={cart.length > 0}
+                                 globalDiscountValue={globalDiscount.value}
+                                 showLogout={false}
+                                 allowWaitList={!activeTable}
+                                 hideFinancialClosings={isOrderTakerMode}
+                              />
+                           )}
                            <div className="supermarket-checkout-buttons">
                               <button
                                  onClick={() => triggerSafetyGate('Cerrar Sesión', onLogout)}
@@ -9336,6 +9738,20 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                                  <ArrowRight size={24} />
                               </button>
                            </div>
+                           {useCobroFocoLayout && (
+                              <div className="pos-c-rail-bottom pos-c-checkout-status">
+                                 <div className="pos-c-rail-bottom-row">
+                                    <span className="pos-c-online">
+                                       <span className="pos-c-online-dot" />
+                                       {typeof navigator === 'undefined' || navigator.onLine !== false ? 'EN LÍNEA' : 'SIN CONEXIÓN'}
+                                    </span>
+                                    <span className="pos-c-rail-bottom-meta">
+                                       {syncState.pendingCount > 0 ? `${syncState.pendingCount} pendientes` : '0 pendientes'}
+                                    </span>
+                                 </div>
+                                 <span className="pos-c-rail-bottom-meta">Jornada abierta</span>
+                              </div>
+                           )}
                         </div>
 
                      </>
@@ -9639,6 +10055,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          )}
          {showPaymentModal && <UnifiedPaymentModal total={amountBeforeRedemption} items={cart} taxAmount={nextPaymentFractionPart && cartTotal > 0 ? cartTax * (amountDueNow / cartTotal) : cartTax} currencySymbol={baseCurrency.symbol} config={config} preAppliedPayments={loyaltyCashPaymentsForCheckout} onClose={() => {
             recordCheckoutDiagnostic('PAYMENT_CLOSE');
+            void releasePendingLoyaltyReservation('Cobro cancelado');
             setShowPaymentModal(false);
             if (returnToTableMapAfterPayment && onOpenTableMap) {
                setReturnToTableMapAfterPayment(false);
@@ -9679,8 +10096,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      onSelectCustomer({ ...selectedCustomer, loyaltyPoints: balance });
                   }
                   setSuccessToast(result.pending === true
-                     ? `Canje EGO Club aplicado al ticket: ${result.points.toLocaleString('es-DO')} pts`
-                     : `Canje EGO Club: ${result.points.toLocaleString('es-DO')} pts`);
+                     ? `EGO Cash aplicado al ticket: ${result.points.toLocaleString('es-DO')}`
+                     : `EGO Cash: ${result.points.toLocaleString('es-DO')}`);
                }}
             />
          )}
@@ -9875,7 +10292,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   setShowCardReader(false);
                   const points = Number(customer.loyaltyPoints || 0);
                   setSuccessToast(points > 0
-                     ? `${customer.name} · ${points.toLocaleString('es-DO')} pts EGO Club`
+                     ? `${customer.name} · ${points.toLocaleString('es-DO')} EGO Cash`
                      : `${customer.name} asignado al ticket`);
                }}
                onUnknown={() => undefined}

@@ -15,7 +15,7 @@ const LoyaltySettings: React.FC<LoyaltySettingsProps> = ({ config, onUpdateConfi
         earnRate: 0.1, // Default: 1 point per $10 (0.1 points per $1)
         redeemRate: 1.0, // Default: 1 point = $1.00
         minRedemptionPoints: 10,
-        expirationMonths: 0,
+        expirationMonths: 12,
         excludedCategories: []
     });
 
@@ -24,8 +24,9 @@ const LoyaltySettings: React.FC<LoyaltySettingsProps> = ({ config, onUpdateConfi
     const handleSave = () => {
         onUpdateConfig({
             ...config,
-            // D2: el saldo EgoCash no vence según los Términos y Condiciones vigentes.
-            loyalty: { ...loyaltyConfig, expirationMonths: 0 }
+            // Regla comercial 2027-01-02: el saldo vence a los 12 meses sin compra
+            // o canje válido. La caja no puede desactivar la vigencia.
+            loyalty: { ...loyaltyConfig, expirationMonths: 12 }
         });
         onClose();
     };
@@ -159,9 +160,12 @@ const LoyaltySettings: React.FC<LoyaltySettingsProps> = ({ config, onUpdateConfi
                             </h3>
 
                             <div>
-                                <p className="text-sm font-bold text-gray-700">Los puntos no vencen</p>
-                                <p className="text-xs text-gray-400 mt-2 flex items-center gap-1">
-                                    <AlertCircle size={12} /> El saldo EgoCash no tiene fecha de vencimiento conforme a los Términos y Condiciones del programa.
+                                <p className="text-sm font-bold text-gray-700">Vigencia de 12 meses</p>
+                                <p className="text-xs text-gray-400 mt-2 flex items-start gap-1">
+                                    <AlertCircle size={12} className="mt-0.5 shrink-0" />
+                                    <span>
+                                        El saldo completo de EGO Cash se renueva con cada compra o canje válido. Si pasan 12 meses sin actividad válida, vence. Antes del vencimiento se envían avisos a los 60, 30 y 7 días al correo registrado del socio. La vigencia es independiente del cierre anual de niveles.
+                                    </span>
                                 </p>
                             </div>
                         </div>

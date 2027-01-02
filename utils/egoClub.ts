@@ -96,6 +96,18 @@ export const mapCustomerFromErp = (raw: any): Customer => {
         ?? raw.loyalty_points
         ?? raw.points_balance;
     const loyaltyPoints = Number.isFinite(Number(rawPoints)) ? Number(rawPoints) : undefined;
+    const rawExpiresAt = raw.loyaltyExpiresAt
+        ?? raw.loyalty_expires_at
+        ?? raw.expires_at;
+    const loyaltyExpiresAt = typeof rawExpiresAt === 'string' && rawExpiresAt.trim()
+        ? rawExpiresAt.trim()
+        : undefined;
+    const rawLastActivityAt = raw.loyaltyLastActivityAt
+        ?? raw.loyalty_last_activity_at
+        ?? raw.last_activity_at;
+    const loyaltyLastActivityAt = typeof rawLastActivityAt === 'string' && rawLastActivityAt.trim()
+        ? rawLastActivityAt.trim()
+        : undefined;
 
     // Se descartan las variantes crudas para que un tier/nivel inválido no se cuele en el
     // objeto final: si no hay membresía reconocida, `tier` debe quedar ausente.
@@ -105,6 +117,10 @@ export const mapCustomerFromErp = (raw: any): Customer => {
         membership_tier: _membershipTier,
         loyalty_points: _snakePoints,
         points_balance: _pointsBalance,
+        loyalty_expires_at: _snakeExpiresAt,
+        expires_at: _expiresAt,
+        loyalty_last_activity_at: _snakeLastActivityAt,
+        last_activity_at: _lastActivityAt,
         ...rest
     } = raw;
 
@@ -112,6 +128,8 @@ export const mapCustomerFromErp = (raw: any): Customer => {
         ...rest,
         ...(tier ? { tier } : {}),
         ...(loyaltyPoints !== undefined ? { loyaltyPoints } : {}),
+        ...(loyaltyExpiresAt ? { loyaltyExpiresAt } : {}),
+        ...(loyaltyLastActivityAt ? { loyaltyLastActivityAt } : {}),
     } as Customer;
 };
 

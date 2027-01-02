@@ -839,6 +839,8 @@ export interface TerminalConfig {
     theme: 'LIGHT' | 'DARK';
     gridDensity: 'COMFORTABLE' | 'COMPACT';
     showProductImages: boolean;
+    /** Muestra la foto del producto en las líneas del ticket en pantalla. */
+    showProductImagesInTicket?: boolean;
     quickKeysLayout: 'A' | 'B';
     viewMode: 'VISUAL' | 'RETAIL';
   };
@@ -1383,6 +1385,8 @@ export interface BusinessConfig {
     theme: 'LIGHT' | 'DARK';
     gridDensity: 'COMFORTABLE' | 'COMPACT';
     showProductImages: boolean;
+    /** Muestra la foto del producto en las líneas del ticket en pantalla. */
+    showProductImagesInTicket?: boolean;
     quickKeysLayout: 'A' | 'B';
     viewMode: 'VISUAL' | 'RETAIL';
   };
@@ -1475,6 +1479,9 @@ export interface Customer {
   notes?: string;
   loyaltyPoints?: number;
   loyaltyProgress?: LoyaltyTierProgress | null;
+  /** Vigencia de EGO Cash: 12 meses desde la última compra o canje válido. */
+  loyaltyExpiresAt?: string | null;
+  loyaltyLastActivityAt?: string | null;
   creditLimit?: number;
   currentDebt?: number;
   tier?: string;
@@ -1965,6 +1972,8 @@ export interface Transaction {
    * venta. Es la fuente que usa el ERP para asentar el canje (EGO-11).
    */
   loyaltyPointsUsed?: number;
+  /** Reserva de EGO Cash confirmada por el servidor antes de crear la venta. */
+  loyaltyReservationId?: string;
 
   // Accounts Receivable (CxC)
   dueDate?: string;         // ISO Date
