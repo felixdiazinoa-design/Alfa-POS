@@ -44,3 +44,10 @@ test('la caja mapea la vigencia enviada por el ERP y la muestra en la tarjeta de
     assert.match(card, /Gana EGO Cash en cada compra/);
     assert.match(card, /Utiliza tu EGO Cash en tu próxima visita/);
 });
+
+test('el saldo EGO Cash usa una unidad compacta para no montarse sobre el número', () => {
+    const dashboard = readFileSync(new URL('../components/LoyaltyDashboard.tsx', import.meta.url), 'utf8');
+    assert.match(dashboard, /SALDO EGO CASH/);
+    assert.match(dashboard, /uppercase tracking-widest">PTS<\/span>/);
+    assert.doesNotMatch(dashboard, /uppercase tracking-widest">EGO CASH<\/span>/);
+});
