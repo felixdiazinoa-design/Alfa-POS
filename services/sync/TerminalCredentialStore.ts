@@ -342,6 +342,10 @@ export const recordRevokedDeviceId = (
     const normalized = cleanString(deviceId)?.toUpperCase();
     if (!normalized) return readTerminalCredentialsSync();
     const current = readTerminalCredentialsSync();
+    // El device actual no se auto-revoca: si el ERP lo reautoriza, la
+    // recuperación debe poder usarlo. Una revocación real se refleja en el ERP.
+    const currentDeviceId = cleanString(current.deviceId)?.toUpperCase();
+    if (currentDeviceId && normalized === currentDeviceId) return current;
     const revoked = new Set(
         (Array.isArray(current.revokedDeviceIds) ? current.revokedDeviceIds : [])
             .map((value) => String(value || '').trim().toUpperCase())
