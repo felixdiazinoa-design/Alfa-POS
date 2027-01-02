@@ -1,0 +1,17 @@
+{
+  "case": "06-outbox-refund-cash",
+  "kind": "outbox_refund",
+  "event_id": "66666666-6666-4666-8666-666666666666",
+  "event_type": "RESERVATION_REFUND_INSTRUCTED",
+  "reservation_code": "RSV-ABC123",
+  "refund": {
+    "id": "refund-1",
+    "mode": "CASH",
+    "amount": 600,
+    "currency": "DOP",
+    "amount_base": 600,
+    "reference": "REF-RSV-ABC123-RI-000001",
+    "advance_id": "RA-1",
+    "receipt_number": "RI-000001"
+  }
+}

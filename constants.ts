@@ -155,6 +155,7 @@ export const DEFAULT_TERMINAL_CONFIG = {
       requireAdvance: false,
       minimumAdvancePercent: 20
     },
+    reservationsSyncEnabled: false,
     deliveryAlerts: {
       isDeliveryTerminal: false,
       showUberEatsToast: true,

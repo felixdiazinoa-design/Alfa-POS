@@ -1,0 +1,16 @@
+{
+  "case": "03-status-cancelled",
+  "kind": "reservation_status",
+  "event_id": "33333333-3333-4333-8333-333333333333",
+  "event_type": "RESERVATION_STATUS_CHANGED",
+  "payload": {
+    "reservation_id": "RSV-1000",
+    "reservation_code": "RSV-ABC123",
+    "status": "CANCELLED",
+    "reason": "Cliente desiste",
+    "refund_mode": "CASH",
+    "authorized_by": "supervisor-1",
+    "version": 2,
+    "updated_at": "2026-12-02T10:00:00.000Z"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "case": "08-outbox-credit-note",
+  "kind": "outbox_credit_note",
+  "event_id": "88888888-8888-4888-8888-888888888888",
+  "event_type": "RESERVATION_CREDIT_NOTE_REQUIRED",
+  "reservation_code": "RSV-ABC123",
+  "ncf_type": "B04",
+  "invoice_document_id": "TX-1",
+  "total": 1000,
+  "currency": "DOP",
+  "reason": "Devolución total"
+}

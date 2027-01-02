@@ -10,8 +10,11 @@ El canal de sync se enciende con `reservations_sync`:
 
 ```bash
 VITE_RESERVATIONS_SYNC_ENABLED=true
-# o, por terminal: localStorage.setItem('clic_pos_feature_reservations_sync', 'true')
 ```
+
+También se puede encender por terminal: `operational.reservationsSyncEnabled` en la
+configuración que empuja el ERP (o el toggle **Sincronizar reservas con el ERP** en
+Settings → Políticas de Reserva). La terminal tiene precedencia sobre el flag del build.
 
 Apagado (default), la reserva y su anticipo siguen funcionando localmente pero no se envían
 al ERP. Encendido, cada alta/abono/estado se encola.
@@ -97,10 +100,14 @@ El error terminal queda en `reservation.syncError` para que el operador lo vea.
 
 ## Pruebas
 
-`tests/reservationErpContract.test.ts` cubre las 10 aceptaciones del contrato: mínimo,
-pago mixto, caja del turno, turno posterior, idempotencia, fuera de orden, cancelación
-antes/después de facturar, USD y cierre Z. Además valida que el POS envíe los eventos y que
-la nota imprima el `RI`.
+- `tests/reservationErpContract.test.ts`: las 10 aceptaciones del contrato (mínimo, pago
+  mixto, caja del turno, turno posterior, idempotencia, fuera de orden, cancelación
+  antes/después de facturar, USD y cierre Z).
+- `tests/reservationSyncService.test.ts`: integración real de la cola contra IndexedDB con
+  transporte inyectado (envío, coalescencia, 409 con backoff, 422 terminal, estado, flag).
+- `tests/reservationErpFixtures.test.ts`: arnés que descubre y valida los fixtures de
+  `tests/fixtures/reservation-erp/`. Cuando lleguen los 8 fixtures reales del ERP se sueltan
+  ahí y el test los valida sin tocar código.
 
 ## Límites conocidos
 
