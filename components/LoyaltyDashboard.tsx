@@ -73,7 +73,7 @@ const LoyaltyDashboard: React.FC<LoyaltyDashboardProps> = ({
                                 <h3 className="text-6xl md:text-7xl font-black tracking-tighter drop-shadow-md">
                                     {currentPoints.toLocaleString()}
                                 </h3>
-                                <span className="text-white/60 font-bold text-2xl uppercase tracking-widest">EGO CASH</span>
+                                <span className="text-white/60 font-bold text-2xl uppercase tracking-widest">PTS</span>
                             </div>
                         </div>
 
