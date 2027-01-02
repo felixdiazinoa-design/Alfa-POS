@@ -8116,13 +8116,13 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                                     type="button"
                                     className="pos-c-client-points"
                                     onClick={() => setShowLoyaltyRedeemModal(true)}
-                                    title="Canjear puntos EGO Club"
+                                    title="Utiliza tu EGO Cash"
                                  >
-                                    <Coins size={14} /> {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} pts
+                                    <Coins size={14} /> {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} EGO Cash
                                  </button>
                               ) : (
                                  <span className="pos-c-client-points">
-                                    <Coins size={14} /> {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} pts
+                                    <Coins size={14} /> {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} EGO Cash
                                  </span>
                               )
                            )}
@@ -9204,12 +9204,12 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                            ) : isEgoClubEnabled(config) && loyaltyRedeemAvailable && !hasReturnLines && (selectedCustomer.loyaltyPoints || 0) > 0 && (
                               <button
                                  onClick={() => setShowLoyaltyRedeemModal(true)}
-                                 title="Canjear puntos EGO Club"
+                                 title="Utiliza tu EGO Cash"
                                  className="px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 transition-all flex items-center gap-1"
                               >
                                  <Coins size={14} />
                                  <span className="text-[10px] font-black uppercase">
-                                    {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} pts
+                                    {(selectedCustomer.loyaltyPoints || 0).toLocaleString('es-DO')} EGO Cash
                                  </span>
                               </button>
                            )}
@@ -10096,8 +10096,8 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      onSelectCustomer({ ...selectedCustomer, loyaltyPoints: balance });
                   }
                   setSuccessToast(result.pending === true
-                     ? `Canje EGO Club aplicado al ticket: ${result.points.toLocaleString('es-DO')} pts`
-                     : `Canje EGO Club: ${result.points.toLocaleString('es-DO')} pts`);
+                     ? `EGO Cash aplicado al ticket: ${result.points.toLocaleString('es-DO')}`
+                     : `EGO Cash: ${result.points.toLocaleString('es-DO')}`);
                }}
             />
          )}
@@ -10292,7 +10292,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   setShowCardReader(false);
                   const points = Number(customer.loyaltyPoints || 0);
                   setSuccessToast(points > 0
-                     ? `${customer.name} · ${points.toLocaleString('es-DO')} pts EGO Club`
+                     ? `${customer.name} · ${points.toLocaleString('es-DO')} EGO Cash`
                      : `${customer.name} asignado al ticket`);
                }}
                onUnknown={() => undefined}

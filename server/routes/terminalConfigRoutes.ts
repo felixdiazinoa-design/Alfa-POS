@@ -326,6 +326,8 @@ const normalizeCustomerSignature = (item: Record<string, any>) => ({
   address: asString(item.address),
   notes: asString(item.notes),
   loyaltyPoints: item.loyaltyPoints ?? item.loyalty_points ?? null,
+  loyaltyExpiresAt: item.loyaltyExpiresAt ?? item.loyalty_expires_at ?? null,
+  loyaltyLastActivityAt: item.loyaltyLastActivityAt ?? item.loyalty_last_activity_at ?? item.last_activity_at ?? null,
   creditLimit: item.creditLimit ?? item.credit_limit ?? null,
   currentDebt: item.currentDebt ?? item.current_debt ?? null,
   tier: asString(item.tier),

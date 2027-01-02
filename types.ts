@@ -1479,6 +1479,9 @@ export interface Customer {
   notes?: string;
   loyaltyPoints?: number;
   loyaltyProgress?: LoyaltyTierProgress | null;
+  /** Vigencia de EGO Cash: 12 meses desde la última compra o canje válido. */
+  loyaltyExpiresAt?: string | null;
+  loyaltyLastActivityAt?: string | null;
   creditLimit?: number;
   currentDebt?: number;
   tier?: string;

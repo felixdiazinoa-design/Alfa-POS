@@ -21,6 +21,8 @@ export interface EgoClubCardSnapshot {
     redeemRate: number;
     /** Última actividad conocida del cliente (última visita / última venta). */
     lastActivityAt?: string;
+    /** Vigencia de EGO Cash resuelta por el ERP. */
+    expiresAt?: string;
     /** Momento en que el saldo se leyó del ERP. */
     syncedAt: string;
     qrPayload: string;
@@ -41,7 +43,8 @@ export const saveEgoClubCardSnapshot = async (customer: Customer, config: Busine
         tier: normalizeTier(customer.tier) || undefined,
         points: Math.max(0, Math.floor(Number(customer.loyaltyPoints) || 0)),
         redeemRate: Number(config?.loyalty?.redeemRate) || 0,
-        lastActivityAt: customer.lastVisit,
+        lastActivityAt: customer.loyaltyLastActivityAt || customer.lastVisit,
+        expiresAt: customer.loyaltyExpiresAt || undefined,
         syncedAt: new Date().toISOString(),
         qrPayload: buildEgoClubQrPayload(customer),
     };
@@ -95,6 +98,7 @@ export interface EgoClubCardView {
     /** Equivalente en RD$ según la tasa del ERP. */
     value: number;
     lastActivityAt?: string;
+    expiresAt?: string;
     qrPayload: string;
     /** De dónde salieron los datos que se están mostrando. */
     source: 'LIVE' | 'CACHED' | 'NONE';
@@ -138,7 +142,8 @@ export const resolveEgoClubCardView = (params: {
             ...base,
             points: Math.max(0, Math.floor(Number(customer.loyaltyPoints) || 0)),
             value: pointsToCurrency(customer.loyaltyPoints, config),
-            lastActivityAt: customer.lastVisit,
+            lastActivityAt: customer.loyaltyLastActivityAt || customer.lastVisit,
+            expiresAt: customer.loyaltyExpiresAt || undefined,
             source: 'LIVE',
             syncedAt: snapshot?.syncedAt,
             freshness: snapshot ? formatUpdatedAgo(snapshot.syncedAt, now) : 'ahora mismo',
@@ -151,6 +156,7 @@ export const resolveEgoClubCardView = (params: {
             points: snapshot.points,
             value: pointsToCurrency(snapshot.points, config),
             lastActivityAt: snapshot.lastActivityAt,
+            expiresAt: snapshot.expiresAt,
             source: 'CACHED',
             syncedAt: snapshot.syncedAt,
             freshness: formatUpdatedAgo(snapshot.syncedAt, now),
@@ -161,7 +167,8 @@ export const resolveEgoClubCardView = (params: {
         ...base,
         points: 0,
         value: 0,
-        lastActivityAt: customer.lastVisit,
+        lastActivityAt: customer.loyaltyLastActivityAt || customer.lastVisit,
+        expiresAt: customer.loyaltyExpiresAt || undefined,
         source: 'NONE',
         syncedAt: undefined,
         freshness: 'sin sincronizar',
