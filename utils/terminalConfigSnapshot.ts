@@ -840,7 +840,7 @@ const normalizeFiscalAllocation = (raw: unknown, index: number, terminalId: stri
   };
 };
 
-const normalizeLoyaltyConfig = (raw: unknown): LoyaltyConfig | null => {
+export const normalizeLoyaltyConfig = (raw: unknown): LoyaltyConfig | null => {
   const data = asObject(raw);
   if (Object.keys(data).length === 0) return null;
 
@@ -858,6 +858,11 @@ const normalizeLoyaltyConfig = (raw: unknown): LoyaltyConfig | null => {
       return {
         id: asString(record.id) || `tier-${index + 1}`,
         name: asString(record.name) || `Tier ${index + 1}`,
+        // La ficha y el motor de promociones necesitan la tasa y los umbrales
+        // del nivel; sin estos campos el POS muestra "Tasa no disponible".
+        spendThreshold: asNumber(record.spendThreshold ?? record.spend_threshold ?? record.minPoints, 0),
+        earnUnitsPer100: asNumber(record.earnUnitsPer100 ?? record.earn_units_per_100, 0),
+        minRedemptionUnits: asNumber(record.minRedemptionUnits ?? record.min_redemption_units, 0),
         minPoints: asNumber(record.minPoints ?? record.min_points, 0),
         color: asString(record.color) || 'blue',
         icon: asString(record.icon) || undefined,
