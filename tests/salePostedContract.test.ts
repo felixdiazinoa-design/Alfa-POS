@@ -243,3 +243,12 @@ test('reconciles fiscal rounding and non-taxed charges on the final persisted li
     assert.equal(items.reduce((sum, item) => sum + item.totalAmount, 0), 105);
     assert.equal(items[1].totalAmount, 55);
 });
+
+test('preserva el id de la reserva de EGO Cash en el evento de venta', () => {
+    const transaction = { ...transactionFixture(), loyaltyReservationId: 'reservation-1' };
+    const payload = buildSalePostedPayload(transaction);
+
+    assert.equal(payload.transaction, transaction);
+    assert.equal(payload.transaction.loyaltyReservationId, 'reservation-1');
+    assert.equal(payload.summary.loyalty_points_used, 4);
+});

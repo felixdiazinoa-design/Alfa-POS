@@ -1969,6 +1969,8 @@ export interface Transaction {
    * venta. Es la fuente que usa el ERP para asentar el canje (EGO-11).
    */
   loyaltyPointsUsed?: number;
+  /** Reserva de EGO Cash confirmada por el servidor antes de crear la venta. */
+  loyaltyReservationId?: string;
 
   // Accounts Receivable (CxC)
   dueDate?: string;         // ISO Date

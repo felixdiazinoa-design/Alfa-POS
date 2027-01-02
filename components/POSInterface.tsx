@@ -1,6 +1,7 @@
 import { recordCheckoutDiagnostic, setCheckoutCaptureContext } from '../services/CheckoutDiagnostics';
 import { MobilePosNavigation } from './MobilePosNavigation';
 import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { v4 as uuidv4 } from 'uuid';
 import { Capacitor } from '@capacitor/core';
 import {
    Search, Trash2, MoreVertical,
@@ -50,7 +51,13 @@ import ScaleModal from './ScaleModal';
 import GlobalDiscountModal from './GlobalDiscountModal';
 import LoyaltyScanModal from './LoyaltyScanModal';
 import LoyaltyRedeemModal from './LoyaltyRedeemModal';
-import { buildRedemptionId, getLoyaltyChannelStatus } from '../services/loyalty/LoyaltyService';
+import {
+   buildRedemptionId,
+   confirmLoyaltyReservation,
+   getLoyaltyChannelStatus,
+   releaseLoyaltyReservation,
+   reserveLoyaltyPoints,
+} from '../services/loyalty/LoyaltyService';
 import { isErpAtomicLoyaltyRedemptionFlagEnabled } from '../utils/erpDiagnostics';
 import TrackingSelectionModal from './TrackingSelectionModal';
 import { db } from '../utils/db';
@@ -1228,6 +1235,19 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    const onTableOrderSavedRef = useRef(onTableOrderSaved);
    const closedTableOrderIdsRef = useRef<Set<string>>(new Set());
    const paymentFinalizationInFlightRef = useRef(false);
+   // Reserva temporal de EGO Cash: se crea al iniciar el cobro, se confirma antes
+   // de registrar la venta y se libera si el cajero cancela.
+   const loyaltyReservationRef = useRef<{ id: string; points: number; saleId?: string; confirmed: boolean } | null>(null);
+   // Clave estable del intento de reserva: si la red se corta después de que el
+   // ERP creó la retención, el reintento reutiliza la misma clave idempotente.
+   const loyaltyReservationAttemptRef = useRef<{
+      clientReservationId: string;
+      points: number;
+      customerId: string;
+      ticketTotal: number;
+      startedAt: number;
+   } | null>(null);
+   const loyaltyReservationInFlightRef = useRef(false);
    const activeAddTraceRef = useRef<PosInteractionTrace | null>(null);
    const checkoutTraceRef = useRef<PosInteractionTrace | null>(null);
    const searchFilterTraceRef = useRef<PosInteractionTrace | null>(null);
@@ -4722,6 +4742,103 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          tableId: activeTable?.id, orderId: activeTable?.currentOrderId, terminalId: activeTerminalId });
    }, [processedCart, cartTotal, activeTable?.id, activeTable?.currentOrderId]);
 
+   // EGO-11 (fase 2): reserva el saldo al pulsar COBRAR. El servidor es quien
+   // garantiza la exclusividad; la venta no se registra hasta que la reserva
+   // quede confirmada.
+   const releasePendingLoyaltyReservation = async (reason: string, saleId?: string) => {
+      const pending = loyaltyReservationRef.current;
+      if (!pending) return;
+      loyaltyReservationRef.current = null;
+      try {
+         const result = await releaseLoyaltyReservation({
+            reservationId: pending.id,
+            saleId: saleId || pending.saleId,
+            reason,
+         });
+         if (!result.ok) {
+            console.warn('[loyalty-reservation] No se pudo liberar la reserva:', result.error);
+         }
+      } catch (error) {
+         console.warn('[loyalty-reservation] No se pudo liberar la reserva:', error);
+      }
+   };
+
+   const ensureLoyaltyReservation = async (): Promise<{ ok: boolean; error?: string }> => {
+      if (!atomicLoyaltyRedemptionEnabled || loyaltyPointsApplied <= 0 || !selectedCustomer?.id) {
+         return { ok: true };
+      }
+      const existing = loyaltyReservationRef.current;
+      if (existing && existing.points === loyaltyPointsApplied && !existing.confirmed) {
+         return { ok: true };
+      }
+      if (existing) {
+         await releasePendingLoyaltyReservation('Se actualizó el monto del canje EGO Cash');
+      }
+      let attempt = loyaltyReservationAttemptRef.current;
+      if (
+         !attempt
+         || attempt.points !== loyaltyPointsApplied
+         || attempt.customerId !== selectedCustomer.id
+         || Math.abs(attempt.ticketTotal - amountBeforeRedemption) > 0.009
+         || (Date.now() - attempt.startedAt) > 16 * 60 * 1000
+      ) {
+         attempt = {
+            clientReservationId: `loyalty-res-${uuidv4()}`,
+            points: loyaltyPointsApplied,
+            customerId: selectedCustomer.id,
+            ticketTotal: amountBeforeRedemption,
+            startedAt: Date.now(),
+         };
+         loyaltyReservationAttemptRef.current = attempt;
+      }
+      const result = await reserveLoyaltyPoints({
+         customerId: selectedCustomer.id,
+         points: loyaltyPointsApplied,
+         ticketTotal: amountBeforeRedemption,
+         clientReservationId: attempt.clientReservationId,
+         reason: loyaltyRedemption?.reason || 'Canje EGO Cash',
+      });
+      if (!result.ok || !result.reservation) {
+         return { ok: false, error: result.error || 'No se pudo reservar el saldo EGO Cash.' };
+      }
+      loyaltyReservationRef.current = {
+         id: result.reservation.id,
+         points: loyaltyPointsApplied,
+         confirmed: false,
+      };
+      loyaltyReservationAttemptRef.current = null;
+      return { ok: true };
+   };
+
+   const confirmLoyaltyReservationForSale = async (
+      saleId: string,
+   ): Promise<{ ok: boolean; reservationId?: string; error?: string }> => {
+      if (!atomicLoyaltyRedemptionEnabled || loyaltyPointsApplied <= 0 || !selectedCustomer?.id) {
+         return { ok: true };
+      }
+      const ensured = await ensureLoyaltyReservation();
+      if (!ensured.ok) return ensured;
+      const current = loyaltyReservationRef.current;
+      if (!current) {
+         return { ok: false, error: 'No se pudo preparar la reserva de EGO Cash.' };
+      }
+      const confirmed = await confirmLoyaltyReservation({
+         reservationId: current.id,
+         saleId,
+      });
+      if (!confirmed.ok || !confirmed.reservation || !['CONFIRMED', 'CONSUMED'].includes(confirmed.reservation.status)) {
+         await releasePendingLoyaltyReservation('No se pudo confirmar el cobro EGO Cash', saleId);
+         return { ok: false, error: confirmed.error || 'No se pudo confirmar el saldo EGO Cash.' };
+      }
+      loyaltyReservationRef.current = {
+         id: current.id,
+         points: current.points,
+         saleId,
+         confirmed: true,
+      };
+      return { ok: true, reservationId: current.id };
+   };
+
    const canCheckoutWithFiscalPolicy = isOrderTakerMode || isFiscalModeDisabled || fiscalStatus.hasNCF;
    const checkoutActionLabel = isOrderTakerMode
       ? 'GUARDAR PEDIDO'
@@ -5620,6 +5737,9 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
       };
 
       try {
+         if (loyaltyReservationRef.current && (hasReturnLines || loyaltyPointsApplied <= 0)) {
+            await releasePendingLoyaltyReservation('El ticket ya no usa el canje EGO Cash');
+         }
          const invalidQuantityItem = processedCart.find(item => !isValidCartQuantity(item.quantity));
          if (invalidQuantityItem) {
             alert(`La cantidad de "${invalidQuantityItem.name}" no es válida. Elimine la línea y agréguela nuevamente.`);
@@ -6097,7 +6217,21 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   ? calculateSalesCommission(documentTotal, currentUser)
                   : {};
 
+               const loyaltySaleId = atomicLoyaltyRedemptionEnabled && loyaltyPointsApplied > 0 && !hasReturnLines
+                  ? `TXN-${uuidv4()}`
+                  : undefined;
+               let loyaltyReservationIdForSale: string | undefined;
+               if (loyaltySaleId) {
+                  const confirmedLoyalty = await confirmLoyaltyReservationForSale(loyaltySaleId);
+                  if (!confirmedLoyalty.ok) {
+                     alert(`No se pudo confirmar el saldo EGO Cash para esta venta.\n\n${confirmedLoyalty.error || 'No se pudo confirmar el saldo EGO Cash.'}`);
+                     return null;
+                  }
+                  loyaltyReservationIdForSale = confirmedLoyalty.reservationId;
+               }
+
                const txn = await withTimeout(transactionService.createTransaction({
+                  id: loyaltySaleId,
                   documentType: hasReturns ? 'REFUND' : 'TICKET',
                   seriesId: hasReturns
                      ? (activeTerminalConfig?.documentAssignments?.['REFUND'] || 'REFUND-GENERIC')
@@ -6162,6 +6296,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      }
                      : undefined,
                   loyaltyPointsUsed: loyaltyPointsApplied > 0 ? loyaltyPointsApplied : undefined,
+                  loyaltyReservationId: loyaltyReservationIdForSale,
                   serviceChargeAmount: cartTip,
                   serviceType: effectiveOrderServiceType,
                   serviceTaxPolicySnapshot: appliedServiceTaxPolicy,
@@ -6177,7 +6312,17 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                   observations: uberRecoveredOrder
                      ? `Uber Eats ${uberRecoveredOrder.code} / ${uberRecoveredOrder.sourceOrderId}`
                      : undefined
-               }, { deferDurablePersistence: !isRefundOnly }), 25000, 'TIMEOUT_CREATE_TRANSACTION');
+               }, { deferDurablePersistence: !isRefundOnly }), 25000, 'TIMEOUT_CREATE_TRANSACTION').catch(async (error) => {
+                  if (loyaltyReservationIdForSale) {
+                     await releasePendingLoyaltyReservation('No se pudo registrar la venta local', loyaltySaleId);
+                  }
+                  throw error;
+               });
+               if (loyaltyReservationIdForSale) {
+                  // La venta local ya existe; la reserva queda en el servidor para
+                  // que el asiento de la venta la consuma cuando se sincronice.
+                  loyaltyReservationRef.current = null;
+               }
 
                // Ensure seriesId is preserved (Backend might not return it in the root object)
                const finalTxn = {
@@ -6459,6 +6604,24 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
             : null;
          handlePaymentConfirm(marketplacePayment ? [marketplacePayment] : []).catch(console.error);
          return;
+      }
+      if (
+         atomicLoyaltyRedemptionEnabled
+         && loyaltyPointsApplied > 0
+         && selectedCustomer?.id
+         && !isIntermediateFractionPayment
+      ) {
+         if (loyaltyReservationInFlightRef.current) return;
+         loyaltyReservationInFlightRef.current = true;
+         try {
+            const reservation = await ensureLoyaltyReservation();
+            if (!reservation.ok) {
+               alert(`No se pudo reservar el saldo EGO Cash.\n\n${reservation.error || 'No se pudo reservar el saldo EGO Cash.'}\n\nPuedes reintentar o retirar el canje para cobrar con otro medio de pago.`);
+               return;
+            }
+         } finally {
+            loyaltyReservationInFlightRef.current = false;
+         }
       }
       setReturnToTableMapAfterPayment(false);
       recordCheckoutDiagnostic('CHECKOUT_OPEN', { items: processedCart, expectedItemCount: cart.length, total: cartTotal, tableId: activeTable?.id, orderId: activeTable?.currentOrderId, terminalId: activeTerminalId });
@@ -9892,6 +10055,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
          )}
          {showPaymentModal && <UnifiedPaymentModal total={amountBeforeRedemption} items={cart} taxAmount={nextPaymentFractionPart && cartTotal > 0 ? cartTax * (amountDueNow / cartTotal) : cartTax} currencySymbol={baseCurrency.symbol} config={config} preAppliedPayments={loyaltyCashPaymentsForCheckout} onClose={() => {
             recordCheckoutDiagnostic('PAYMENT_CLOSE');
+            void releasePendingLoyaltyReservation('Cobro cancelado');
             setShowPaymentModal(false);
             if (returnToTableMapAfterPayment && onOpenTableMap) {
                setReturnToTableMapAfterPayment(false);

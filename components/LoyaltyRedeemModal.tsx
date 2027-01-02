@@ -186,7 +186,7 @@ const LoyaltyRedeemModal: React.FC<LoyaltyRedeemModalProps> = ({
                     </p>
                     {atomicEnabled && (
                         <p className="text-[10px] font-bold text-emerald-700/80">
-                            Los puntos se descuentan cuando se cobra el ticket. Si abandonas el ticket, no se descuentan.
+                            El saldo se reserva al iniciar el cobro y se descuenta al cobrar el ticket. Si cancelas el cobro, se libera.
                         </p>
                     )}
 

@@ -471,6 +471,7 @@ class TransactionService {
             // EGO-11: el canje viaja con la venta y el ERP lo aplica en el asiento.
             loyaltyRedemption: data.loyaltyRedemption,
             loyaltyPointsUsed: data.loyaltyPointsUsed,
+            loyaltyReservationId: data.loyaltyReservationId,
             serviceChargeAmount: data.serviceChargeAmount,
             serviceType: data.serviceType,
             serviceTaxPolicySnapshot: data.serviceTaxPolicySnapshot,
