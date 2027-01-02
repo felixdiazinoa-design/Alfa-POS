@@ -385,6 +385,15 @@ const SettingsOperational: React.FC<SettingsOperationalProps> = ({ config, onUpd
                     />
 
                     <Toggle
+                        label="Visualizar imagen en el ticket"
+                        description="Muestra la fotografía del producto en cada línea del ticket en pantalla. No cambia el ticket impreso."
+                        checked={config.ux?.showProductImagesInTicket === true}
+                        onChange={(v: boolean) => onUpdate('ux', 'showProductImagesInTicket', v)}
+                        icon={ImageIcon}
+                        disabled={isReadOnly}
+                    />
+
+                    <Toggle
                         label="Modo Supermercado (Grid Expandido)"
                         description="Oculta la barra de categorías y expande la cuadrícula de productos para maximizar el espacio de venta."
                         checked={config.ux?.viewMode === 'RETAIL'}

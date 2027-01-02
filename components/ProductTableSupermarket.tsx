@@ -1,6 +1,7 @@
 import React, { CSSProperties, useEffect, useRef, useState } from 'react';
-import { Copy, Minus, MoreHorizontal, Percent, Plus, Tag, Trash2, UserPlus } from 'lucide-react';
+import { Copy, ImageOff, Minus, MoreHorizontal, Percent, Plus, Tag, Trash2, UserPlus } from 'lucide-react';
 import { CartItem, BusinessConfig } from '../types';
+import { resolveProductImageSrc } from '../utils/entityImage';
 import './supermarketTicket.css';
 
 interface ProductTableSupermarketProps {
@@ -23,6 +24,8 @@ interface ProductTableSupermarketProps {
     taxIncluded?: boolean;
     /** Layout Cobro en foco: oculta las columnas de variante y las resume bajo la descripción. */
     compact?: boolean;
+    /** Ajuste "Visualizar imagen en el ticket": muestra la foto del producto en cada línea. */
+    showProductImagesInTicket?: boolean;
 }
 
 type VariantParts = { color: string; size: string; material: string; extra: string[] };
@@ -64,7 +67,8 @@ const ProductTableSupermarket: React.FC<ProductTableSupermarketProps> = ({
     resolveSellerName,
     containerStyle,
     taxIncluded = false,
-    compact = false
+    compact = false,
+    showProductImagesInTicket = false
 }) => {
     const [highlightedId, setHighlightedId] = useState<string | null>(null);
     const [openActionsId, setOpenActionsId] = useState<string | null>(null);
@@ -104,7 +108,10 @@ const ProductTableSupermarket: React.FC<ProductTableSupermarketProps> = ({
                             w-[30%] para esta tabla, así que la descripción se comía
                             todo el espacio sobrante y abría un hueco antes de Color. */}
                         <th className="px-2 py-2 text-center text-[#132124]" style={{ width: compact ? '50px' : '56px' }}>Cant</th>
-                        <th className="px-2 py-2" style={{ width: compact ? 'auto' : '30%' }}>Descripción</th>
+                        {showProductImagesInTicket && (
+                           <th className="px-1 py-2 text-center" style={{ width: '52px' }}>Foto</th>
+                        )}
+                        <th className="px-2 py-2" style={{ width: compact ? 'auto' : showProductImagesInTicket ? '27%' : '30%' }}>Descripción</th>
                         {!compact && (
                            <>
                               <th className="px-2 py-2" style={{ width: '13%' }}>Color</th>
@@ -129,6 +136,7 @@ const ProductTableSupermarket: React.FC<ProductTableSupermarketProps> = ({
                         const sellerName = item.salespersonId && resolveSellerName ? resolveSellerName(item.salespersonId) : '';
                         const variant = parseVariantParts(item.variantInfo);
                         const money = (value: number) => `${currencySymbol}${value.toFixed(2)}`;
+                        const productPhotoSrc = showProductImagesInTicket ? resolveProductImageSrc(item) : '';
 
                         const discountAmount = Math.max(
                             0,
@@ -163,6 +171,27 @@ const ProductTableSupermarket: React.FC<ProductTableSupermarketProps> = ({
                                 <td className={`px-2 py-2 text-center font-black text-[11px] tabular-nums ${isReturn ? 'text-[#C0392B]' : 'text-[#132124]'}`}>
                                     {item.quantity}
                                 </td>
+
+                                {showProductImagesInTicket && (
+                                    <td className="px-1 py-1.5 text-center align-middle">
+                                        {productPhotoSrc ? (
+                                            <img
+                                                src={productPhotoSrc}
+                                                alt={item.name}
+                                                loading="lazy"
+                                                decoding="async"
+                                                className="mx-auto h-10 w-10 rounded-lg border border-[#E6EEEC] bg-[#F8FBFA] object-contain"
+                                            />
+                                        ) : (
+                                            <span
+                                                className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-dashed border-[#DDE7E5] bg-[#F8FBFA] text-[#B9C8C5]"
+                                                aria-hidden="true"
+                                            >
+                                                <ImageOff size={15} />
+                                            </span>
+                                        )}
+                                    </td>
+                                )}
 
                                 <td className="px-2 py-2">
                                     <span className={`block font-bold text-[11px] leading-tight break-words ${isReturn ? 'text-[#C0392B]' : 'text-[#1B3034]'}`}>

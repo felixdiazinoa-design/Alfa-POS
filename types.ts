@@ -839,6 +839,8 @@ export interface TerminalConfig {
     theme: 'LIGHT' | 'DARK';
     gridDensity: 'COMFORTABLE' | 'COMPACT';
     showProductImages: boolean;
+    /** Muestra la foto del producto en las líneas del ticket en pantalla. */
+    showProductImagesInTicket?: boolean;
     quickKeysLayout: 'A' | 'B';
     viewMode: 'VISUAL' | 'RETAIL';
   };
@@ -1383,6 +1385,8 @@ export interface BusinessConfig {
     theme: 'LIGHT' | 'DARK';
     gridDensity: 'COMFORTABLE' | 'COMPACT';
     showProductImages: boolean;
+    /** Muestra la foto del producto en las líneas del ticket en pantalla. */
+    showProductImagesInTicket?: boolean;
     quickKeysLayout: 'A' | 'B';
     viewMode: 'VISUAL' | 'RETAIL';
   };

@@ -1712,6 +1712,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
    const defaultSalesWarehouseId = activeTerminalConfig?.inventoryScope?.defaultSalesWarehouseId;
    const uxConfig = {
       showProductImages: true,
+      showProductImagesInTicket: false,
       gridDensity: 'COMFORTABLE' as const,
       theme: 'LIGHT' as const,
       quickKeysLayout: 'A' as const,
@@ -9119,6 +9120,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                         cart={processedCart}
                         config={config}
                         taxIncluded={isTaxIncluded}
+                        showProductImagesInTicket={uxConfig.showProductImagesInTicket === true}
                         currencySymbol={baseCurrency.symbol}
                         lastAddedCartId={lastAddedCartId}
                         onRemoveItem={(cartId) => updateCartItem(null, cartId)}
@@ -9134,6 +9136,7 @@ const POSInterface: React.FC<POSInterfaceProps> = ({
                      cart={processedCart}
                      config={config}
                      taxIncluded={isTaxIncluded}
+                     showProductImagesInTicket={uxConfig.showProductImagesInTicket === true}
                      currencySymbol={baseCurrency.symbol}
                      lastAddedCartId={lastAddedCartId}
                      onRemoveItem={(cartId) => updateCartItem(null, cartId)}
